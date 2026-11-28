@@ -75,7 +75,18 @@ CARD_ANSWERS: dict[str, str] = {
     "launch_bottle": "launch_bottle_answer",
 }
 
+# Messages the host pushes to the console (host → console, no request_id).
+# The console ignores unknown types, so these are listed here for documentation
+# and so the console can dispatch them without hard-coding strings.
+HOST_PUSH_MESSAGES: frozenset[str] = frozenset({
+    "agents_running", "agent_started", "agent_errored", "agent_present",
+    "host_stats", "activity",
+    # admin host role and minter policy (PRD 0135)
+    "admin_host_announce", "minter_policy_report",
+})
+
 # The reply to a message type the host doesn't accept.
 UNSUPPORTED = "unsupported"
 
-__all__ = ["CARD_ANSWERS", "CONSOLE_MESSAGES", "FROZEN", "LINK_PROTOCOL", "UNSUPPORTED"]
+__all__ = ["CARD_ANSWERS", "CONSOLE_MESSAGES", "FROZEN", "HOST_PUSH_MESSAGES",
+           "LINK_PROTOCOL", "UNSUPPORTED"]
