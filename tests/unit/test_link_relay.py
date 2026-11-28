@@ -26,8 +26,8 @@ class _Console:
                 self.end_headers()
                 self.wfile.write(reply)
 
-            def log_message(self, *args: Any) -> None:
-                pass
+            def log_message(self, format: str, *args: Any) -> None:  # pylint: disable=redefined-builtin
+                del format, args  # quiet
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.paths = []  # type: ignore[attr-defined]
