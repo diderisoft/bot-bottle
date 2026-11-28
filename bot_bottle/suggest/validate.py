@@ -151,6 +151,8 @@ def validate_proposal(
     with overlay(edits, dirs, known, loadable=True) as view:
         cleaned = _validate(proposal, view, secrets, known)
     cleaned.edits = edits
+    cleaned.overlay_edits = proposal.overlay_edits
+    cleaned.credential_edits = proposal.credential_edits
     for edit in edits:
         for host in unconnected_forges(edit):
             cleaned.forges.setdefault(host, dict(edit.forges.get(host) or known.get(host, {})))

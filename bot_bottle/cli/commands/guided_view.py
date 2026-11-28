@@ -405,7 +405,7 @@ class StartView:  # pylint: disable=too-many-instance-attributes
     def review_step(self, proposal: "Proposal", task: str = "") -> tuple["Proposal", str]:
         # pylint: disable=import-outside-toplevel,too-many-branches,too-many-statements
         from ...paths import bot_bottle_root
-        from ...suggest.edits import EditError, decide
+        from ...suggest.edits import EditError, decide_all
         from ...suggest.flow import bottle_dirs
         from ...suggest.turns import Turn
         from ...suggest.write import SuggestWriteError, write_bottle
@@ -425,7 +425,7 @@ class StartView:  # pylint: disable=too-many-instance-attributes
                     else [self.style.dim(w) for w in screen.wrap(info, self.body_width())])
             step.body = body + said
             pending = to_connect(proposal, dirs)
-            editing = bool(proposal.edits)
+            editing = bool(proposal.edits or proposal.overlay_edits or proposal.credential_edits)
             self.draw(_keys(proposal, pending))
             key = self.key()
             error, info = "", ""
@@ -440,9 +440,14 @@ class StartView:  # pylint: disable=too-many-instance-attributes
                 continue
             if key in ("a", "x") and editing:
                 try:
-                    proposal, said, event = decide(proposal, dirs, take=key == "a")
-                except (EditError, OSError) as e:
-                    error = f"{proposal.edits[0].bottle}: {e}"
+                    proposal, said, event = decide_all(proposal, dirs, take=key == "a")
+                except (EditError, ValueError, OSError) as e:
+                    if proposal.overlay_edits:
+                        error = f"{proposal.overlay_edits[0].agent}: {e}"
+                    elif proposal.credential_edits:
+                        error = f"credential {proposal.credential_edits[0].label}: {e}"
+                    else:
+                        error = f"{proposal.edits[0].bottle}: {e}"
                     continue
                 decided += [said] if said else []
                 events.append(event)
@@ -637,7 +642,8 @@ def review_lines(proposal: "Proposal", dirs: list[tuple[Path, bool]], *, details
                 lines += _hanging("⚠", warn, width,
                                   paint_label=style.amber, paint=style.amber)
         n = len(proposal.notes)
-        lines += ["", style.dim(("d diff · details" if proposal.edits else "d details")
+        has_pending = bool(proposal.edits or proposal.overlay_edits or proposal.credential_edits)
+        lines += ["", style.dim(("d diff · details" if has_pending else "d details")
                                 + (f" · {n} note{'s' if n != 1 else ''}" if n else ""))]
     if proposal.blocked:
         lines += [style.red(w) for w in screen.wrap(f"can't run: {proposal.blocked}", width)]
@@ -648,8 +654,10 @@ _hanging = review_edits.hanging
 
 
 def _keys(proposal: "Proposal", pending: dict[str, str]) -> str:
-    """The review's keys: the first edit's while any is pending (connect
-    first when it's on a forge that isn't connected)."""
+    """The review's keys: the first pending edit's while any is pending.
+    Overlay and credential edits need no forge connection; bottle edits might."""
+    if proposal.overlay_edits or proposal.credential_edits:
+        return review_edits.EDIT_KEYS
     if proposal.edits:
         # pylint: disable-next=import-outside-toplevel
         from ...suggest.edits import unconnected
