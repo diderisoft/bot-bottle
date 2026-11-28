@@ -42,6 +42,7 @@ _HANDLERS: dict[str, str] = {
     "trust": "trust:cmd_trust",
     "uninstall": "uninstall:cmd_uninstall",
     "up": "lifecycle:cmd_up",
+    "vault": "vault:cmd_vault",
     "version": "version:cmd_version",
 }
 
