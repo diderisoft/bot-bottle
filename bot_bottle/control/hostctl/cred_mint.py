@@ -14,7 +14,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ...credentials import (
-    KIND_SSH_KEY, KIND_TOKEN, CredentialProvider, CredentialRegistry, MintedCredential,
+    KIND_AWS, KIND_SSH_KEY, KIND_TOKEN,
+    CredentialProvider, CredentialRegistry, MintedCredential,
     default_registry,
 )
 from ... import sigil_ref as _sigil_ref
@@ -124,6 +125,13 @@ def mint_cred_block(
         if cred.source == "secret" and cred.kind != KIND_SSH_KEY:
             _collect_secret_tokens(label, cred, launch_secrets, resolved_tokens,
                                    resolved_all_fields)
+            # For source:secret, kind:aws credentials that are used by an
+            # aws-sigv4 route: write the per-field synthetic refs so the
+            # EgressTokenSecrets resolver can find them in minted_cred_values.
+            if cred.kind == KIND_AWS:
+                token_ref = cred_token_ref(label, cred)
+                _write_aws_subfield_refs(minted_values, token_ref,
+                                         resolved_all_fields.get(label, {}))
             continue
 
         provider = reg.get(cred.source)
@@ -142,6 +150,11 @@ def mint_cred_block(
             token_val = minted.values.get("token", "")
             resolved_tokens[label] = token_val
             minted_values[token_ref] = token_val
+        elif cred.kind == KIND_AWS:
+            # For aws-sigv4 routes: write per-field synthetic refs into
+            # minted_cred_values so EgressTokenSecrets can resolve
+            # __cred__LABEL__akid, __cred__LABEL__secret, __cred__LABEL__session.
+            _write_aws_subfield_refs(minted_values, token_ref, dict(minted.values))
         elif cred.kind == KIND_SSH_KEY:
             minted_ssh_keys[label] = dict(minted.values)
 
@@ -224,12 +237,58 @@ def _resolve_settings(
     return out
 
 
+def _write_aws_subfield_refs(
+    minted_values: dict[str, str],
+    token_ref: str,
+    fields: Mapping[str, str],
+) -> None:
+    """Write per-field synthetic refs for an aws credential into minted_values.
+
+    For token_ref = "__cred__aws-dev" this writes:
+      "__cred__aws-dev__akid"    = access_key_id value
+      "__cred__aws-dev__secret"  = secret_access_key value
+      "__cred__aws-dev__session" = session_token value (or "" if absent)
+
+    These are what egress_token_env_map maps the EGRESS_TOKEN_N_AKID/SECRET/SESSION
+    slots to, so EgressTokenSecrets can resolve them.
+    """
+    minted_values[f"{token_ref}__akid"] = fields.get("access_key_id", "")
+    minted_values[f"{token_ref}__secret"] = fields.get("secret_access_key", "")
+    minted_values[f"{token_ref}__session"] = fields.get("session_token", "")
+
+
 def _build_slots(
     token_env_map: dict[str, str],
     token_ref: str,
     minted: MintedCredential,
 ) -> dict[str, tuple[str, ...]]:
-    """The `EGRESS_TOKEN_N` slots that carry each of `minted.values`'s fields."""
+    """The `EGRESS_TOKEN_N` slots that carry each of `minted.values`'s fields.
+
+    For kind:aws, the token_env_map has synthetic sub-ref entries
+    (e.g. __cred__aws-dev__akid → EGRESS_TOKEN_0_AKID). Match each field
+    to its sub-ref slot instead of trying to match the base token_ref.
+    """
+    if minted.kind == KIND_AWS:
+        # Synthetic sub-refs: __cred__LABEL__akid/secret/session
+        FIELD_TO_SUFFIX: dict[str, str] = {
+            "access_key_id": "__akid",
+            "secret_access_key": "__secret",
+            "session_token": "__session",
+        }
+        out: dict[str, tuple[str, ...]] = {}
+        for field_name in minted.values:
+            suffix = FIELD_TO_SUFFIX.get(field_name)
+            if suffix is None:
+                continue
+            sub_ref = f"{token_ref}{suffix}"
+            slots = tuple(
+                slot for slot, ref in token_env_map.items() if ref == sub_ref
+            )
+            if slots:
+                out[field_name] = slots
+        return out
+
+    # For token / ssh-key kinds: all matching slots carry the same token_ref.
     matching = tuple(slot for slot, ref in token_env_map.items() if ref == token_ref)
     if not matching:
         return {}

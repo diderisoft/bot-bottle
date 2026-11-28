@@ -257,14 +257,22 @@ class ManifestBottle:
         credentials = parse_credentials_block(name, d.get("credentials"))
 
         # Collect @label refs in egress route auth for cross-validation.
+        # bearer/token/header routes → route_cred_labels; aws-sigv4 routes →
+        # route_sigv4_labels (different kind check: aws vs token).
         route_cred_labels = frozenset(
-            r.CredLabel for r in egress.routes if r.CredLabel
+            r.CredLabel for r in egress.routes
+            if r.CredLabel and r.AuthScheme != "aws-sigv4"
+        )
+        route_sigv4_labels = frozenset(
+            r.CredLabel for r in egress.routes
+            if r.CredLabel and r.AuthScheme == "aws-sigv4"
         )
 
         git_key_cred_labels = frozenset(e.CredLabel for e in git if e.CredLabel)
         check_cred_refs(
             name, credentials, env_cred_vars,
             route_cred_labels, git_key_cred_labels,
+            route_sigv4_labels=route_sigv4_labels,
         )
 
         return cls(

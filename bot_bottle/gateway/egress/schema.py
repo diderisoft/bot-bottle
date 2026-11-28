@@ -192,7 +192,7 @@ def _parse_one(idx: int, raw: object) -> Route:
             _parse_match_entry(idx, k, m) for k, m in enumerate(matches_list)
         )
 
-    # auth (unchanged wire format)
+    # auth (unchanged wire format for bearer/token/header; extended for aws-sigv4)
     auth_scheme: object = settings.get("auth_scheme", "")
     token_env: object = settings.get("token_env", "")
     if not isinstance(auth_scheme, str):
@@ -202,15 +202,30 @@ def _parse_one(idx: int, raw: object) -> Route:
     auth_header: object = settings.get("auth_header", "")
     if not isinstance(auth_header, str):
         raise ValueError(f"{label} ({host}): 'auth_header' must be a string")
-    if bool(auth_scheme or auth_header) != bool(token_env):
-        raise ValueError(
-            f"{label} ({host}): 'token_env' and 'auth_scheme' (or "
-            f"'auth_header') must be both set or both empty (got auth_scheme="
-            f"{auth_scheme!r}, auth_header={auth_header!r}, "
-            f"token_env={token_env!r})"
-        )
-    if auth_header and auth_header_error(auth_header):
-        raise ValueError(f"{label} ({host}): {auth_header_error(auth_header)}")
+
+    # aws-sigv4 uses only token_env (for AKID), no auth_scheme/auth_header pair.
+    is_sigv4 = auth_scheme == "aws-sigv4"
+    if not is_sigv4:
+        if bool(auth_scheme or auth_header) != bool(token_env):
+            raise ValueError(
+                f"{label} ({host}): 'token_env' and 'auth_scheme' (or "
+                f"'auth_header') must be both set or both empty (got auth_scheme="
+                f"{auth_scheme!r}, auth_header={auth_header!r}, "
+                f"token_env={token_env!r})"
+            )
+        if auth_header and auth_header_error(auth_header):
+            raise ValueError(f"{label} ({host}): {auth_header_error(auth_header)}")
+
+    # aws-sigv4 supplementary env slots (default to "" for non-sigv4 routes).
+    aws_secret_env: object = settings.get("aws_secret_env", "")
+    aws_session_env: object = settings.get("aws_session_env", "")
+    aws_placeholder_env: object = settings.get("aws_placeholder_env", "")
+    if not isinstance(aws_secret_env, str):
+        raise ValueError(f"{label} ({host}): 'aws_secret_env' must be a string")
+    if not isinstance(aws_session_env, str):
+        raise ValueError(f"{label} ({host}): 'aws_session_env' must be a string")
+    if not isinstance(aws_placeholder_env, str):
+        raise ValueError(f"{label} ({host}): 'aws_placeholder_env' must be a string")
 
     # git-over-HTTPS policy
     git_fetch = False
@@ -248,6 +263,7 @@ def _parse_one(idx: int, raw: object) -> Route:
             "matches", "auth_scheme", "token_env", "auth_header", "git",
             "preserve_auth", "outbound_detectors", "inbound_detectors",
             "outbound_on_match",
+            "aws_secret_env", "aws_session_env", "aws_placeholder_env",
         ):
             raise ValueError(
                 f"{label} ({host}): inspect has unknown key {k!r}"
@@ -271,6 +287,9 @@ def _parse_one(idx: int, raw: object) -> Route:
         outbound_on_match=outbound_on_match,
         preserve_auth=preserve_auth,
         inspect=inspect,
+        aws_secret_env=str(aws_secret_env),
+        aws_session_env=str(aws_session_env),
+        aws_placeholder_env=str(aws_placeholder_env),
     )
 
 
@@ -313,6 +332,14 @@ def route_to_yaml_dict(r: Route) -> dict[str, object]:
         if r.auth_header:
             inspected["auth_header"] = r.auth_header
         inspected["token_env"] = r.token_env
+        # aws-sigv4 supplementary fields.
+        if r.auth_scheme == "aws-sigv4":
+            if r.aws_secret_env:
+                inspected["aws_secret_env"] = r.aws_secret_env
+            if r.aws_session_env:
+                inspected["aws_session_env"] = r.aws_session_env
+            if r.aws_placeholder_env:
+                inspected["aws_placeholder_env"] = r.aws_placeholder_env
     if r.matches:
         inspected["matches"] = [_match_entry_to_dict(m) for m in r.matches]
     if r.git_fetch:

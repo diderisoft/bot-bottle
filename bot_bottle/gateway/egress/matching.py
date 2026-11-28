@@ -116,6 +116,17 @@ def decide(
                 "read-only (GET/HEAD) unless it lists methods; add methods: [...] (or "
                 "[\"*\"] for any) to allow writes."), code=blocks.ROUTE)
     if route.injects_auth:
+        # aws-sigv4: the token_env holds the AKID; re-signing is handled by
+        # the addon (request_pipeline populates sigv4_* fields). We only need
+        # to verify the token_env is set so the route is valid.
+        if route.auth_scheme == "aws-sigv4":
+            akid = environ.get(route.token_env, "")
+            if not akid:
+                return Decision("block", (
+                    f"egress: route for {route.host!r} declared aws-sigv4 auth but "
+                    f"AKID env var {route.token_env!r} is unset"), code=blocks.CONFIG)
+            # Return forward without inject_authorization; addon does the re-sign.
+            return Decision("forward")
         token = environ.get(route.token_env, "")
         if not token:
             return Decision("block", (

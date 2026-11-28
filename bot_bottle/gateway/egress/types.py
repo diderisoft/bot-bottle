@@ -82,10 +82,19 @@ class Route:
     outbound_on_match: str = ""
     preserve_auth: bool = False
     inspect: bool = True
+    # aws-sigv4 slots (empty for non-sigv4 routes).
+    # token_env holds the AKID slot; these hold the complementary fields.
+    aws_secret_env: str = ""   # EGRESS_TOKEN_N_SECRET
+    aws_session_env: str = ""  # EGRESS_TOKEN_N_SESSION (optional; "" if no session)
+    aws_placeholder_env: str = ""  # BB_SIGV4_PLACEHOLDER_AKID
 
     @property
     def injects_auth(self) -> bool:
         """The gateway injects this route's token upstream."""
+        # aws-sigv4 uses token_env for AKID but no auth_scheme/auth_header
+        # in the traditional sense; treat it as injecting when sigv4 fields set.
+        if self.auth_scheme == "aws-sigv4" and self.token_env:
+            return True
         return bool(self.token_env and (self.auth_scheme or self.auth_header))
 
     @property

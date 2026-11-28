@@ -48,6 +48,7 @@ from bot_bottle.gateway.egress.matching import (
     decide,
     match_route,
 )
+from bot_bottle.gateway.egress.addon_sigv4 import apply_sigv4_resign
 from bot_bottle.gateway.egress.request_pipeline import (
     evaluate_route_policy,
     git_block_reason,
@@ -469,19 +470,13 @@ class EgressAddon:
         request_path: str, env: "typing.Mapping[str, str]", *, slug: str,
     ) -> None:
         """Strip agent credentials, evaluate the route, inject gateway auth."""
-        # Agent credentials (every CREDENTIAL_HEADERS header, the header the
-        # route injects into, and every CREDENTIAL_QUERY_PARAMS parameter) and
-        # cookies the host didn't set for this bottle are stripped after the
-        # DLP scan and before injection, unless the route sets
-        # `preserve_auth`.
+        # Save before stripping: aws-sigv4 re-sign reads the scope from it.
+        client_auth_header = flow.request.headers.get("authorization", "")
         result = evaluate_route_policy(
-            config,
-            route,
-            host=flow.request.host,
-            request_path=request_path,
+            config, route,
+            host=flow.request.host, request_path=request_path,
             method=flow.request.method,
-            headers=dict(flow.request.headers),
-            env=env,
+            headers=dict(flow.request.headers), env=env,
         )
         if result.strip_authorization:
             for name in [n for n in flow.request.headers.keys()
@@ -491,15 +486,15 @@ class EgressAddon:
             if stripped_path != flow.request.path:
                 flow.request.path = stripped_path
             self._filter_cookies(flow, slug)
-
         if result.block_reason:
             self._block(flow, result.block_reason, ctx=self._req_ctx(flow),
                         code=result.block_code)
             return
-
-        if result.inject_authorization is not None:
+        if result.sigv4_resign:
+            apply_sigv4_resign(flow, client_auth_header, result,
+                               self._req_ctx(flow), self._block)
+        elif result.inject_authorization is not None:
             flow.request.headers[result.inject_header] = result.inject_authorization
-
         if result.log_request:
             self._log_request(flow, env)
 
