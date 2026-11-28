@@ -562,6 +562,7 @@ class ConsoleLink:
         `attention`, or `activity` once nothing waits; only changes."""
         # pylint: disable=import-outside-toplevel  # the link's only approvals use
         from ...approvals import Request, card_message, keep_target, route_lines
+        from ...contract.supervise import TOOL_GITLEAKS_ALLOW
         try:
             pending = [Request.from_dict(raw) for raw in await asyncio.to_thread(self._requests)]
         except Exception as e:  # pylint: disable=broad-exception-caught  # retried next round
@@ -580,6 +581,8 @@ class ConsoleLink:
                 continue
             self._asking[agent_id] = request
             lines = [request.summary(), *route_lines(request)]
+            if request.tool == TOOL_GITLEAKS_ALLOW:
+                lines.extend(_gitleaks_card_lines(request.proposed))
             if request.justification.strip():
                 lines.append(f"why: {request.justification.strip()}")
             target = keep_target(request.session) if request.can_save_to_project() else None
@@ -642,6 +645,34 @@ class ConsoleLink:
             if code:
                 stopped["message"] = _exit_reason(code, last, at_once=False)
             await self._send(stopped)
+
+
+def _gitleaks_card_lines(proposed: str) -> list[str]:
+    """Extract compact finding lines from a gitleaks proposed_file payload.
+    Returns one "gitleaks: rule=X file=Y line=N" string per finding."""
+    result: list[str] = []
+    current: dict[str, str] = {}
+    in_finding = False
+    for raw in proposed.splitlines():
+        stripped = raw.strip()
+        if stripped.startswith("finding ") and stripped.endswith(":"):
+            if in_finding and all(k in current for k in ("file", "rule", "line")):
+                result.append(
+                    f"gitleaks: rule={current['rule']}"
+                    f" file={current['file']} line={current['line']}"
+                )
+            current = {}
+            in_finding = True
+        elif in_finding:
+            for key in ("file", "line", "rule"):
+                if stripped.startswith(f"{key}: "):
+                    current[key] = stripped[len(key) + 2:]
+    if in_finding and all(k in current for k in ("file", "rule", "line")):
+        result.append(
+            f"gitleaks: rule={current['rule']}"
+            f" file={current['file']} line={current['line']}"
+        )
+    return result
 
 
 # An agent that exits non-zero this soon after it started couldn't start.
