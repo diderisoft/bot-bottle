@@ -493,6 +493,58 @@ class TestApprovals(unittest.TestCase):
                                  "since": "2026-10-23T18:00:01.123456"}))
         self.assertEqual([], [m for m in sent if m["type"] == "approval_answered"])
 
+    def test_gitleaks_allow_card_includes_finding_details(self) -> None:
+        proposed = (
+            "gitleaks inline suppression requires supervisor approval\n"
+            "ref: refs/heads/feat/0096-sigv4\n"
+            "\n"
+            "finding 1:\n"
+            "  file: tests/unit/test_sigv4.py\n"
+            "  line: 34\n"
+            "  rule: aws-access-token\n"
+            "  commit: abc1234\n"
+            "  code: SECRET = \"REDACTED\"\n"
+        )
+        pending = [{**_pending(), "tool": "gitleaks-allow",
+                    "proposed_file": proposed, "justification": "gitleaks:allow requires approval"}]
+        link, sent, _ = self.link(pending)
+        asyncio.run(link.push_attention())
+        raised = [m for m in sent if m["type"] == "attention"][-1]
+        msg = raised["message"]
+        self.assertIn("gitleaks: rule=aws-access-token", msg)
+        self.assertIn("file=tests/unit/test_sigv4.py", msg)
+        self.assertIn("line=34", msg)
+
+    def test_gitleaks_allow_card_includes_multiple_findings(self) -> None:
+        proposed = (
+            "gitleaks inline suppression requires supervisor approval\n"
+            "ref: refs/heads/feat/x\n"
+            "\n"
+            "finding 1:\n"
+            "  file: tests/a.py\n"
+            "  line: 10\n"
+            "  rule: rule-one\n"
+            "  commit: aaa\n"
+            "  code: X = \"REDACTED\"\n"
+            "\n"
+            "finding 2:\n"
+            "  file: tests/b.py\n"
+            "  line: 20\n"
+            "  rule: rule-two\n"
+            "  commit: bbb\n"
+            "  code: Y = \"REDACTED\"\n"
+        )
+        pending = [{**_pending(), "tool": "gitleaks-allow",
+                    "proposed_file": proposed, "justification": "gitleaks:allow requires approval"}]
+        link, sent, _ = self.link(pending)
+        asyncio.run(link.push_attention())
+        raised = [m for m in sent if m["type"] == "attention"][-1]
+        msg = raised["message"]
+        self.assertIn("rule=rule-one", msg)
+        self.assertIn("file=tests/a.py", msg)
+        self.assertIn("rule=rule-two", msg)
+        self.assertIn("file=tests/b.py", msg)
+
     def test_requests_from_bottles_this_link_did_not_launch_are_not_raised(self) -> None:
         link, sent, _ = self.link([_pending(session="someone-elses")])
         asyncio.run(link.push_attention())
