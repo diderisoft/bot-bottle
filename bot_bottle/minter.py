@@ -1,0 +1,363 @@
+"""Minter service: policy file, host authorization, credential issuance (PRD 0135).
+
+The minter runs only on the admin host. Its policy file
+(`~/.bot-bottle/minter.yml`) declares which credentials are available to which
+agent hosts. When an agent host requests a credential, the minter:
+
+  1. Checks the requesting host's label against the credential's `allow_hosts`.
+  2. Resolves the credential's `source` to a value:
+       vault:<label>   — reads from the admin host's encrypted vault
+       secret:<NAME>   — reads from the host secrets store (FileSecrets)
+  3. Returns a MintedCredential via the CredentialRegistry.
+
+Policy file format (~/.bot-bottle/minter.yml):
+
+  credentials:
+    fly-token:
+      source: vault:fly-token
+      allow_hosts: ["*"]          # "*" = any authenticated host
+      agent_can_read: false
+      why: "FlyIO deploy token"
+
+    gh-token:
+      source: secret:GH_PAT
+      allow_hosts: ["deploy-bot", "ci-runner"]
+      agent_can_read: false
+
+Each `source` is a short sigil:
+  vault:<label>   — from the admin vault (requires cryptography; admin host only)
+  secret:<NAME>   — from the host secrets file
+  (future)        — additional providers possible
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+_LABEL_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+_VAULT_PREFIX = "vault:"
+_SECRET_PREFIX = "secret:"
+_POLICY_FILENAME = "minter.yml"
+
+
+class MinterError(ValueError):
+    """Why a minter operation failed; the message is shown."""
+
+
+class MinterNotAuthorized(MinterError):
+    """The requesting host isn't authorised to receive this credential."""
+
+
+# ---------------------------------------------------------------------------
+# Policy data model
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class MinterPolicyEntry:
+    """One credential entry in the minter policy."""
+
+    label: str
+    source: str
+    settings: dict[str, Any] = field(default_factory=dict)
+    allow_hosts: list[str] = field(default_factory=list)
+    agent_can_read: bool = False
+    why: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "source": self.source,
+            "allow_hosts": list(self.allow_hosts),
+            "agent_can_read": self.agent_can_read,
+        }
+        if self.settings:
+            out["settings"] = dict(self.settings)
+        if self.why:
+            out["why"] = self.why
+        return out
+
+
+@dataclass
+class MinterPolicy:
+    """All credentials the minter can issue."""
+
+    credentials: dict[str, MinterPolicyEntry] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "credentials": {label: e.to_dict() for label, e in self.credentials.items()}
+        }
+
+
+# ---------------------------------------------------------------------------
+# Policy file I/O
+# ---------------------------------------------------------------------------
+
+
+def _policy_path(root: Path) -> Path:
+    return root / _POLICY_FILENAME
+
+
+def load_policy(root: Path | None = None) -> MinterPolicy:
+    """Read and parse `minter.yml`.  Returns an empty policy when absent."""
+    if root is None:
+        from .paths import bot_bottle_root  # pylint: disable=import-outside-toplevel
+        root = bot_bottle_root()
+    path = _policy_path(root)
+    if not path.is_file():
+        return MinterPolicy()
+    from .contract.yaml_subset import parse_yaml_subset  # pylint: disable=import-outside-toplevel
+    raw = parse_yaml_subset(path.read_text(encoding="utf-8"))
+    return _parse_policy(raw)
+
+
+def save_policy(policy: MinterPolicy, root: Path | None = None) -> None:
+    """Write `policy` to `minter.yml` (atomic, 0600)."""
+    if root is None:
+        from .paths import bot_bottle_root  # pylint: disable=import-outside-toplevel
+        root = bot_bottle_root()
+    root.mkdir(parents=True, exist_ok=True)
+    from .contract.yaml_subset import serialize_yaml_subset  # pylint: disable=import-outside-toplevel
+    text = serialize_yaml_subset(policy.to_dict())
+    path = _policy_path(root)
+    _atomic_write(path, text, mode=0o600)
+
+
+def _atomic_write(path: Path, text: str, *, mode: int) -> None:
+    import os  # pylint: disable=import-outside-toplevel
+    import stat  # pylint: disable=import-outside-toplevel
+    import tempfile  # pylint: disable=import-outside-toplevel
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".minter-")
+    try:
+        os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)  # 0600
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _parse_policy(raw: dict[str, Any]) -> MinterPolicy:
+    creds_raw = raw.get("credentials") or {}
+    if not isinstance(creds_raw, dict):
+        raise MinterError("minter.yml: 'credentials' must be a mapping")
+    credentials: dict[str, MinterPolicyEntry] = {}
+    for label, entry_raw in creds_raw.items():
+        if not isinstance(label, str) or not _LABEL_RE.match(label):
+            raise MinterError(
+                f"minter.yml: credential label {label!r} must be lowercase letters, "
+                "digits and hyphens")
+        if not isinstance(entry_raw, dict):
+            raise MinterError(f"minter.yml: credential {label!r} must be a mapping")
+        source = str(entry_raw.get("source", ""))
+        if not source:
+            raise MinterError(f"minter.yml: credential {label!r} requires 'source'")
+        allow_raw = entry_raw.get("allow_hosts") or []
+        if isinstance(allow_raw, str):
+            allow_raw = [allow_raw]
+        allow_hosts = [str(h) for h in allow_raw]
+        settings_raw = entry_raw.get("settings") or {}
+        credentials[label] = MinterPolicyEntry(
+            label=label,
+            source=source,
+            settings=dict(settings_raw) if isinstance(settings_raw, dict) else {},
+            allow_hosts=allow_hosts,
+            agent_can_read=bool(entry_raw.get("agent_can_read", False)),
+            why=str(entry_raw.get("why", "")),
+        )
+    return MinterPolicy(credentials=credentials)
+
+
+# ---------------------------------------------------------------------------
+# Policy mutation helpers
+# ---------------------------------------------------------------------------
+
+
+def add_entry(
+    label: str,
+    source: str,
+    *,
+    settings: dict[str, Any] | None = None,
+    allow_hosts: list[str] | None = None,
+    agent_can_read: bool = False,
+    why: str = "",
+    root: Path | None = None,
+    overwrite: bool = False,
+) -> None:
+    """Add or replace a credential entry in `minter.yml`. MinterError if the
+    label already exists and `overwrite` is False."""
+    if root is None:
+        from .paths import bot_bottle_root  # pylint: disable=import-outside-toplevel
+        root = bot_bottle_root()
+    if not _LABEL_RE.match(label):
+        raise MinterError(
+            f"{label!r}: label must be lowercase letters, digits and hyphens")
+    policy = load_policy(root)
+    if label in policy.credentials and not overwrite:
+        raise MinterError(
+            f"credential {label!r} already in policy; set overwrite=True to replace it")
+    policy.credentials[label] = MinterPolicyEntry(
+        label=label,
+        source=source,
+        settings=dict(settings or {}),
+        allow_hosts=list(allow_hosts or []),
+        agent_can_read=agent_can_read,
+        why=why,
+    )
+    save_policy(policy, root)
+
+
+def delete_entry(label: str, root: Path | None = None) -> None:
+    """Remove a credential entry from `minter.yml`. MinterError if not found."""
+    if root is None:
+        from .paths import bot_bottle_root  # pylint: disable=import-outside-toplevel
+        root = bot_bottle_root()
+    policy = load_policy(root)
+    if label not in policy.credentials:
+        raise MinterError(f"credential {label!r} not found in policy")
+    del policy.credentials[label]
+    save_policy(policy, root)
+
+
+# ---------------------------------------------------------------------------
+# Source resolution
+# ---------------------------------------------------------------------------
+
+
+def resolve_source(source: str, settings: dict[str, Any], root: Path) -> str:
+    """Resolve a credential `source` sigil to its plaintext value.
+
+    Supported:
+      vault:<label>   — from the admin vault (requires the age key on this host)
+      secret:<NAME>   — from the host secrets store
+    """
+    if source.startswith(_VAULT_PREFIX):
+        vault_label = source[len(_VAULT_PREFIX):].strip()
+        if not vault_label:
+            raise MinterError(f"source {source!r}: vault label must not be empty")
+        from .admin_host import vault_get  # pylint: disable=import-outside-toplevel
+        return vault_get(vault_label, root)
+
+    if source.startswith(_SECRET_PREFIX):
+        secret_name = source[len(_SECRET_PREFIX):].strip()
+        if not secret_name:
+            raise MinterError(f"source {source!r}: secret name must not be empty")
+        from .secret_source import FileSecrets  # pylint: disable=import-outside-toplevel
+        from .paths import host_secrets_path  # pylint: disable=import-outside-toplevel
+        store = FileSecrets(host_secrets_path())
+        value = store.get(secret_name)
+        if value is None:
+            raise MinterError(f"source {source!r}: secret {secret_name!r} not found")
+        return value
+
+    raise MinterError(
+        f"source {source!r}: unknown scheme; "
+        f"use 'vault:<label>' or 'secret:<NAME>'")
+
+
+# ---------------------------------------------------------------------------
+# Host authorization
+# ---------------------------------------------------------------------------
+
+
+def _host_allowed(entry: MinterPolicyEntry, requesting_host: str) -> bool:
+    """True when `requesting_host` is permitted by `entry.allow_hosts`."""
+    for pattern in entry.allow_hosts:
+        if pattern == "*":
+            return True
+        if pattern == requesting_host:
+            return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Credential issuance
+# ---------------------------------------------------------------------------
+
+
+def issue_credential(
+    label: str,
+    requesting_host: str,
+    root: Path | None = None,
+) -> "MintedCredential":
+    """Issue the credential named `label` to `requesting_host`.
+
+    Raises:
+      MinterError         — label not in policy, or source resolution fails
+      MinterNotAuthorized — host not in allow_hosts
+    """
+    if root is None:
+        from .paths import bot_bottle_root  # pylint: disable=import-outside-toplevel
+        root = bot_bottle_root()
+
+    from .credentials import MintedCredential, KIND_TOKEN  # pylint: disable=import-outside-toplevel
+
+    policy = load_policy(root)
+    entry = policy.credentials.get(label)
+    if entry is None:
+        raise MinterError(f"credential {label!r} is not in the minter policy")
+
+    if not _host_allowed(entry, requesting_host):
+        raise MinterNotAuthorized(
+            f"host {requesting_host!r} is not authorised to receive credential {label!r}")
+
+    value = resolve_source(entry.source, entry.settings, root)
+    return MintedCredential(
+        kind=KIND_TOKEN,
+        values={"token": value},
+        expires_at=None,
+        principal=f"minter:{label}",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Console reporting
+# ---------------------------------------------------------------------------
+
+
+def policy_report(policy: MinterPolicy | None = None,
+                  root: Path | None = None) -> list[dict[str, Any]]:
+    """The minter policy as a list of dicts, suitable for the
+    `minter_policy_report` console message payload.
+
+    Each entry: label, source, settings, allow_hosts, agent_can_read.
+    Values are intentionally absent."""
+    if policy is None:
+        policy = load_policy(root)
+    out = []
+    for label, entry in sorted(policy.credentials.items()):
+        out.append({
+            "label": label,
+            "source": entry.source,
+            "settings": dict(entry.settings),
+            "allow_hosts": list(entry.allow_hosts),
+            "agent_can_read": entry.agent_can_read,
+        })
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Type annotation import helper
+# ---------------------------------------------------------------------------
+
+if False:  # pragma: no cover
+    from .credentials import MintedCredential
+
+
+__all__ = [
+    "MinterError",
+    "MinterNotAuthorized",
+    "MinterPolicy",
+    "MinterPolicyEntry",
+    "add_entry",
+    "delete_entry",
+    "issue_credential",
+    "load_policy",
+    "policy_report",
+    "resolve_source",
+    "save_policy",
+]
