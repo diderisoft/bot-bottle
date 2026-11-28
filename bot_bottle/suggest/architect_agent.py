@@ -81,6 +81,9 @@ Rules:
   to default to `./main`.
 - edits: propose when an existing bottle needs new routes, repos or env to
   support this task (the change persists for future runs of that bottle).
+- Prefer `source: vault` over `source: secret` when the host is an admin
+  host (the input says so); the vault label is the minter policy label for
+  that credential. Only propose vault credentials the minter policy lists.
 """
 
 
