@@ -678,6 +678,51 @@ class _AssumeRoleProvider(CredentialProvider):
         )
 
 
+class _VaultProvider(CredentialProvider):
+    """Issues a token stored in the admin host's encrypted vault via the minter.
+
+    On the admin host (which holds the age key pair), `issue_credential` is
+    called directly. On an agent host, the credential request must be relayed
+    to the admin host's minter service; a helpful error is raised until the
+    minter RPC link is wired up.
+
+    Not `project_definable`: vault credentials are host-operator secrets that
+    never reach a project bottle directly.
+    """
+
+    source = "vault"
+    kinds = (KIND_TOKEN,)
+    project_definable = False
+
+    def mint(self, label: str, bottle_id: str,
+             settings: Mapping[str, object], secrets: SecretSource,
+             *, minted_creds: Mapping[str, MintedCredential] | None = None,
+             ) -> MintedCredential:
+        vault_label = str(settings.get("label", label))
+        requesting_host = str(settings.get("host", ""))
+        # pylint: disable=import-outside-toplevel
+        from .admin_host import is_admin_host
+        from .minter import MinterError, issue_credential
+        if not is_admin_host():
+            raise ValueError(
+                f"credential {label!r}: source 'vault' requires the minter service on "
+                f"the admin host; this host is not the admin host")
+        try:
+            return issue_credential(vault_label, requesting_host or bottle_id)
+        except MinterError as exc:
+            raise ValueError(f"credential {label!r}: minter: {exc}") from exc
+
+    def describe(self, settings: Mapping[str, object]) -> Grant:
+        vault_label = str(settings.get("label", ""))
+        return Grant(
+            acts_as="",
+            authority="minter",
+            scope="",
+            lifetime="until rotated",
+            starts_from=f"admin vault{f': {vault_label}' if vault_label else ''}",
+        )
+
+
 _BUILTIN_PROVIDERS: tuple[CredentialProvider, ...] = (
     _SecretProvider(),
     _PromptProvider(),
@@ -686,6 +731,7 @@ _BUILTIN_PROVIDERS: tuple[CredentialProvider, ...] = (
     _GiteaDeployKeyProvider(),
     _AssumeRoleProvider(),
     _ProfileProvider(),
+    _VaultProvider(),
 )
 
 
@@ -754,6 +800,6 @@ __all__ = [
     "CredentialProvider", "CredentialRegistry",
     "Grant", "KIND_AWS", "KIND_SSH_KEY", "KIND_TOKEN", "KIND_FIELDS",
     "KNOWN_KINDS", "MintedCredential", "default_registry",
-    "_AssumeRoleProvider", "_FileProvider", "_ProfileProvider",
+    "_AssumeRoleProvider", "_FileProvider", "_ProfileProvider", "_VaultProvider",
     "_sts_assume_role",
 ]

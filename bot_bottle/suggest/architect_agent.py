@@ -50,6 +50,9 @@ Rules:
 - Credentials name a secret from the secret names list and the egress route
   they are injected on (the route must also be in additions.egress).
 - env names only; the value comes from the secrets file at launch.
+- Prefer `source: vault` over `source: secret` when the host is an admin
+  host (the input says so); the vault label is the minter policy label for
+  that credential. Only propose vault credentials the minter policy lists.
 """
 
 

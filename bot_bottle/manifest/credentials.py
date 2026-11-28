@@ -32,6 +32,7 @@ _IMPLIED_KINDS: dict[str, str] = {
     "profile": "aws",
     "file": "ssh-key",
     "gitea_deploy_key": "ssh-key",
+    "vault": KIND_TOKEN,
     # `secret` can mint any kind, so its kind is never implied.
 }
 
@@ -46,6 +47,9 @@ _SOURCE_SETTINGS: dict[str, frozenset[str]] = {
     "profile": frozenset({"profile"}),
     "assume_role": frozenset({"role_arn", "base", "session_name",
                               "duration_seconds", "external_id", "region"}),
+    # `vault`: label (the minter policy label); host (requesting host, defaults
+    # to bottle_id at mint time). No kind: always token.
+    "vault": frozenset({"label", "host"}),
 }
 
 

@@ -76,6 +76,7 @@ from .upgrade_link import UpgradeLink
 from .block_link import BlockLink
 from .canary_link import CanaryLink
 from .library_link import LibraryLink
+from .admin_service import AdminLink
 from .console_terminal import HISTORY_LINES, session_terminals, type_into, valid_size
 from .pairing import (RemoteConfig, RemoteError, import_iroh, load_config, secret_key,
                       write_status)
@@ -190,6 +191,7 @@ class ConsoleLink:
         self.upgrades = UpgradeLink(self._send, audit=lambda: getattr(bottles, "audit", None))
         self.library = LibraryLink(self._send, audit=lambda: getattr(bottles, "audit", None))
         self.projects = ProjectLink(self._send, start=self._start, running=lambda: self.running)
+        self.admin = AdminLink(self._send)
         self._last_stats: float = 0.0
         self.architect = architect_setting.LinkArchitect(self._send, self.push_host_stats)
         self.canaries = CanaryLink(self._send, lambda: self._orchestrator(""),
@@ -510,6 +512,7 @@ class ConsoleLink:
         await self.push_host_stats()
         await self.library.connected()
         await self.projects.connected()
+        await self.admin.connected()
 
     async def discover(self) -> None:
         """Present each running session the console didn't launch (#717): the
