@@ -29,6 +29,26 @@ prose before or after it:
     "env":         [{"name": "ENV_VAR_NAME", "why": "..."}],
     "credentials": [{"name": "SECRET_NAME", "route": "api.example.com", "why": "..."}]
   },
+  "overlay_edits": [
+    {"agent": "<agent-name>", "apt": ["<pkg>", ...], "why": "..."}
+  ],
+  "credential_edits": [
+    {
+      "label": "<kebab-label>",
+      "source": "<secret|prompt|host_login|file|profile|assume_role>",
+      "settings": {"<source-key>": "<value>"},
+      "agent_can_read": false,
+      "bottle": "<./main|bottle-name>",
+      "why": "..."
+    }
+  ],
+  "edits": [
+    {
+      "bottle": "<./main|bottle-name|new:name>",
+      "add": {<same shape as additions>},
+      "why": "..."
+    }
+  ],
   "similar": [{"bottle": "...", "covers": 0.9}],
   "notes": ["..."]
 }
@@ -50,6 +70,17 @@ Rules:
 - Credentials name a secret from the secret names list and the egress route
   they are injected on (the route must also be in additions.egress).
 - env names only; the value comes from the secrets file at launch.
+- overlay_edits: propose when the task needs an apt package that isn't in the
+  agent's current overlay (e.g. flyctl for Fly deploys). Use `apt` for named
+  packages; use `dockerfile` only for multi-step builds. Only built-in
+  harnesses (claude, codex, pi) support overlay.
+- credential_edits: propose when the task needs a named credential persisted
+  in a bottle (not just a one-time additions.credentials). `source: secret`
+  reads from the host secrets file (`settings: {secret: SECRET_NAME}`);
+  `source: prompt` asks the user at launch. `bottle` names the target; omit
+  to default to `./main`.
+- edits: propose when an existing bottle needs new routes, repos or env to
+  support this task (the change persists for future runs of that bottle).
 """
 
 

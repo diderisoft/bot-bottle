@@ -334,6 +334,37 @@ def decide(proposal: Proposal, dirs: Dirs, *, take: bool) -> tuple[Proposal, str
     return again, said, f"{'accepted' if take else 'skipped'} the edit of {edit.bottle}"
 
 
+def decide_all(proposal: Proposal, dirs: Dirs, *, take: bool) -> tuple[Proposal, str, str]:
+    """Accept or skip the first pending edit (overlay → credential → bottle).
+    Returns (updated proposal, said, event-for-turns). Raises ValueError or
+    OSError when accepting fails."""
+    if proposal.overlay_edits:
+        # pylint: disable=import-outside-toplevel
+        from . import overlay_edits as _oe
+        from ..paths import bot_bottle_root
+        edit = proposal.overlay_edits[0]
+        said = ""
+        if take:
+            agent_dir = bot_bottle_root() / "agents"
+            _oe.accept(edit, agent_dir)
+            said = _oe.decided_line(edit)
+        return (replace(proposal, overlay_edits=proposal.overlay_edits[1:]),
+                said,
+                f"{'accepted' if take else 'skipped'} overlay of {edit.agent}")
+    if proposal.credential_edits:
+        # pylint: disable=import-outside-toplevel
+        from . import credential_edits as _ce
+        edit = proposal.credential_edits[0]
+        said = ""
+        if take:
+            _, existed = _ce.accept(edit, dirs)
+            said = _ce.decided_line(edit, existed)
+        return (replace(proposal, credential_edits=proposal.credential_edits[1:]),
+                said,
+                f"{'accepted' if take else 'skipped'} credential {edit.label}")
+    return decide(proposal, dirs, take=take)
+
+
 def _repo_name(grant: str) -> str:
     """`owner/repo` of a grant (its alias's grant; an SSH server's path), else
     the grant as given."""
@@ -353,7 +384,7 @@ def summary(edit: ProposalEdit) -> str:
     return " · ".join(parts) or "nothing"
 
 
-__all__ = ["NEW_PREFIX", "EditError", "Target", "accept", "decide", "decided_line", "diff",
-           "edited_frontmatter",
+__all__ = ["NEW_PREFIX", "EditError", "Target", "accept", "decide", "decide_all",
+           "decided_line", "diff", "edited_frontmatter",
            "edited_text", "new_name", "overlay", "stack_name", "summary", "target",
            "unconnected", "validate_edits"]

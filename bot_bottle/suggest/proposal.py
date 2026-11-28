@@ -114,6 +114,53 @@ class ProposalEdit:
 
 
 @dataclass
+class ProposalOverlayEdit:
+    """An overlay edit to a host agent (PRD 0132): `agent` names the agent;
+    `apt` lists packages to merge into overlay.apt; `dockerfile` is inline
+    Dockerfile content (mutually exclusive with apt); `why` explains why."""
+
+    agent: str
+    apt: list[str] = field(default_factory=list)
+    dockerfile: str = ""
+    why: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"agent": self.agent, "why": self.why}
+        if self.apt:
+            out["apt"] = list(self.apt)
+        if self.dockerfile:
+            out["dockerfile"] = self.dockerfile
+        return out
+
+
+@dataclass
+class ProposalCredentialEdit:
+    """A credential entry to persist into a bottle's credentials: block
+    (PRD 0132).  `label` is the credential name; `source`, `settings` and
+    `agent_can_read` map to the credentials block; `bottle` names the target
+    (defaults to the first project bottle when empty)."""
+
+    label: str
+    source: str
+    settings: dict[str, Any] = field(default_factory=dict)
+    agent_can_read: bool = False
+    bottle: str = ""  # resolved to first project bottle when ""
+    why: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "label": self.label,
+            "source": self.source,
+            "settings": dict(self.settings),
+            "agent_can_read": self.agent_can_read,
+            "why": self.why,
+        }
+        if self.bottle:
+            out["bottle"] = self.bottle
+        return out
+
+
+@dataclass
 class ProposalSimilar:
     """An existing bottle that is close to what the proposal needs."""
 
@@ -152,6 +199,8 @@ class Proposal:
     summary: str = ""
     forges: dict[str, dict[str, Any]] = field(default_factory=dict)
     edits: list[ProposalEdit] = field(default_factory=list)
+    overlay_edits: list[ProposalOverlayEdit] = field(default_factory=list)
+    credential_edits: list[ProposalCredentialEdit] = field(default_factory=list)
 
     # --- serialisation --------------------------------------------------
 
@@ -180,6 +229,10 @@ class Proposal:
             out["forges"] = {h: dict(d) for h, d in self.forges.items()}
         if self.edits:
             out["edits"] = [e.to_dict() for e in self.edits]
+        if self.overlay_edits:
+            out["overlay_edits"] = [e.to_dict() for e in self.overlay_edits]
+        if self.credential_edits:
+            out["credential_edits"] = [e.to_dict() for e in self.credential_edits]
         return out
 
     def to_json(self, *, indent: int = 2) -> str:
@@ -250,7 +303,9 @@ class Proposal:
         return cls(option=option, bottles=bottles, new_bottle=new_bottle,
                    additions=additions, similar=similar, notes=notes,
                    summary=" ".join(summary.split()) if isinstance(summary, str) else "",
-                   forges=forges, edits=_parse_edit_list(d.get("edits", [])))
+                   forges=forges, edits=_parse_edit_list(d.get("edits", [])),
+                   overlay_edits=_parse_overlay_edit_list(d.get("overlay_edits", [])),
+                   credential_edits=_parse_credential_edit_list(d.get("credential_edits", [])))
 
     @classmethod
     def from_json(cls, text: str) -> "Proposal":
@@ -365,6 +420,53 @@ def _parse_credential_list(raw: object) -> list[ProposalCredential]:
     return result
 
 
+def _parse_overlay_edit_list(raw: object) -> list[ProposalOverlayEdit]:
+    """Parse `overlay_edits`, skipping items without an agent name."""
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        agent = str(item.get("agent", "")).strip()
+        if not agent:
+            continue
+        apt_raw = item.get("apt", [])
+        apt = [str(p) for p in apt_raw if isinstance(apt_raw, list)]
+        out.append(ProposalOverlayEdit(
+            agent=agent,
+            apt=apt,
+            dockerfile=str(item.get("dockerfile", "")),
+            why=str(item.get("why", "")),
+        ))
+    return out
+
+
+def _parse_credential_edit_list(raw: object) -> list[ProposalCredentialEdit]:
+    """Parse `credential_edits`, skipping items without a label or source."""
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("label", "")).strip()
+        source = str(item.get("source", "")).strip()
+        if not label or not source:
+            continue
+        settings_raw = item.get("settings", {})
+        settings = {str(k): v for k, v in settings_raw.items()} if isinstance(settings_raw, dict) else {}
+        out.append(ProposalCredentialEdit(
+            label=label,
+            source=source,
+            settings=settings,
+            agent_can_read=bool(item.get("agent_can_read", False)),
+            bottle=str(item.get("bottle", "")),
+            why=str(item.get("why", "")),
+        ))
+    return out
+
+
 __all__ = [
     "OPTION_NEW",
     "OPTION_NEW_EXTENDING",
@@ -375,10 +477,12 @@ __all__ = [
     "Proposal",
     "ProposalAdditions",
     "ProposalCredential",
+    "ProposalCredentialEdit",
     "ProposalEdit",
     "ProposalEgress",
     "ProposalEnv",
     "ProposalNewBottle",
+    "ProposalOverlayEdit",
     "ProposalRepo",
     "ProposalSimilar",
 ]
