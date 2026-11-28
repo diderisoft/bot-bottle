@@ -1,0 +1,91 @@
+"""aws-sigv4 re-signing helper for the egress addon (PRD 0096).
+
+Extracted from addon.py to stay within the runtime module size ceiling.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from mitmproxy import http  # type: ignore[import-not-found]
+
+    from .request_pipeline import RoutePolicyResult
+
+
+def apply_sigv4_resign(
+    flow: "http.HTTPFlow",
+    client_auth: str,
+    result: "RoutePolicyResult",
+    req_ctx: dict[str, object],
+    block_fn: "object",  # EgressAddon._block callable
+) -> bool:
+    """Re-sign the request with real AWS credentials after DLP/stripping.
+
+    Returns True if the request may proceed, False if it was blocked (a 403
+    response has already been set on `flow`).
+
+    `block_fn` is `self._block` from EgressAddon, passed in to avoid a
+    circular dependency.
+    """
+    from bot_bottle.contract import blocks  # pylint: disable=import-outside-toplevel
+    from .sigv4 import SigV4Error, resign  # pylint: disable=import-outside-toplevel
+
+    # `block_fn` has the signature _block(flow, reason, ctx, *, code, anomaly).
+    _block = block_fn  # type: ignore[assignment]
+
+    # Defense-in-depth: verify the client used the placeholder AKID.
+    if result.sigv4_placeholder and client_auth:
+        if result.sigv4_placeholder not in client_auth:
+            _block(
+                flow,
+                "egress: aws-sigv4: request Authorization header does not "
+                "contain the bottle's placeholder AKID. The agent must sign "
+                "requests with the placeholder credentials provided in "
+                "AWS_ACCESS_KEY_ID.",
+                req_ctx,
+                code=blocks.SECRET,
+            )
+            return False
+
+    # Build the headers dict for re-signing (copy from the flow).
+    headers = dict(flow.request.headers)
+
+    # Restore the client's Authorization header (stripped above) so the
+    # signer can read the scope (date/region/service) from it.
+    if client_auth:
+        headers["authorization"] = client_auth
+
+    path, _, query = flow.request.path.partition("?")
+    akid, secret, session = result.sigv4_credentials
+    try:
+        resign(
+            method=flow.request.method,
+            host=flow.request.host,
+            path=path,
+            query=query,
+            headers=headers,
+            body=flow.request.content or b"",
+            real_akid=akid,
+            real_secret=secret,
+            real_session=session,
+        )
+    except SigV4Error as exc:
+        _block(
+            flow,
+            f"egress: aws-sigv4: {exc}",
+            req_ctx,
+            code=blocks.SECRET,
+        )
+        return False
+
+    # Apply the re-signed headers back onto the flow:
+    # Remove headers that sign removed (old authorization, security token).
+    signed_lower = {k.lower() for k in headers}
+    for name in list(flow.request.headers.keys()):
+        if name.lower() not in signed_lower:
+            flow.request.headers.pop(name, None)
+    # Set new/updated headers.
+    for name, value in headers.items():
+        flow.request.headers[name] = value
+    return True

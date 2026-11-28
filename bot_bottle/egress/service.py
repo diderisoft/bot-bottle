@@ -66,6 +66,17 @@ def _random_canary_env() -> str:
     return f"{first}_{second}_SECRET"
 
 
+def _random_placeholder_akid() -> str:
+    """Generate a placeholder AKID that looks like a real AWS key (AKIA prefix)
+    but is identifiable as a bot-bottle placeholder. The gateway verifies
+    requests are signed with this AKID before re-signing with the real one.
+    Format: AKIABB<16 uppercase alphanumeric chars> (total 22 chars like a real AKID).
+    """
+    charset = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    suffix = "".join(secrets.choice(charset) for _ in range(16))
+    return f"AKIABB{suffix}"
+
+
 def egress_gateway_env_entries(plan: "EgressPlan") -> tuple[str, ...]:
     """Gateway env entries egress needs on every backend."""
     env: list[str] = []
@@ -79,9 +90,17 @@ def egress_gateway_env_entries(plan: "EgressPlan") -> tuple[str, ...]:
 
 def egress_agent_env_entries(plan: "EgressPlan") -> tuple[str, ...]:
     """Agent-visible egress env entries shared by every backend."""
+    entries: list[str] = []
     if plan.canary and plan.canary_env:
-        return (f"{plan.canary_env}={plan.canary}",)
-    return ()
+        entries.append(f"{plan.canary_env}={plan.canary}")
+    if plan.aws_placeholder_akid:
+        # Inject placeholder AWS credentials so stock AWS tooling (boto3,
+        # AWS CLI, JS SDK) signs requests with a known placeholder AKID.
+        # The real AKID never enters the bottle; the gateway re-signs with it.
+        entries.append(f"AWS_ACCESS_KEY_ID={plan.aws_placeholder_akid}")
+        # A random secret: syntactically valid, never accepted by AWS.
+        entries.append(f"AWS_SECRET_ACCESS_KEY={secrets.token_hex(16)}")
+    return tuple(entries)
 
 
 
@@ -187,7 +206,24 @@ def _assign_token_slots(
     slot_for_ref: dict[str, str] = {}
     out: list[EgressRoute] = []
     for r in routes:
-        if (r.auth_scheme or r.auth_header) and r.token_ref:
+        is_sigv4 = r.auth_scheme == "aws-sigv4"
+        if is_sigv4 and r.token_ref:
+            # aws-sigv4: allocate a base slot N and derive _AKID/_SECRET/_SESSION.
+            slot_n = slot_for_ref.get(r.token_ref)
+            if slot_n is None:
+                n = len(slot_for_ref)
+                slot_n = str(n)
+                slot_for_ref[r.token_ref] = slot_n
+            base = f"EGRESS_TOKEN_{slot_n}"
+            out.append(dataclasses.replace(
+                r,
+                token_env=f"{base}_AKID",
+                aws_secret_env=f"{base}_SECRET",
+                aws_session_env=f"{base}_SESSION",
+                aws_placeholder_env="BB_SIGV4_PLACEHOLDER_AKID",
+                aws_cred_base_slot=slot_n,
+            ))
+        elif (r.auth_scheme or r.auth_header) and r.token_ref:
             slot = slot_for_ref.get(r.token_ref)
             if slot is None:
                 slot = f"EGRESS_TOKEN_{len(slot_for_ref)}"
@@ -205,15 +241,32 @@ def egress_token_env_map(
     for r in routes:
         if not (r.injects_auth and r.token_ref):
             continue
-        existing = out.get(r.token_env)
-        if existing is not None and existing != r.token_ref:
-            die(
-                f"egress plan conflict: {r.token_env} maps to both "
-                f"{existing!r} and {r.token_ref!r}. Two routes sharing a "
-                f"token slot must reference the same host env var."
-            )
-        out[r.token_env] = r.token_ref
+        if r.auth_scheme == "aws-sigv4":
+            # aws-sigv4: add three synthetic sub-refs for the three credential
+            # fields. The token_ref is e.g. "__cred__aws-dev"; sub-refs are
+            # "__cred__aws-dev__akid", "__cred__aws-dev__secret",
+            # "__cred__aws-dev__session".
+            token_ref = r.token_ref
+            _add_slot(out, r.token_env, f"{token_ref}__akid")
+            _add_slot(out, r.aws_secret_env, f"{token_ref}__secret")
+            _add_slot(out, r.aws_session_env, f"{token_ref}__session")
+        else:
+            _add_slot(out, r.token_env, r.token_ref)
     return out
+
+
+def _add_slot(out: dict[str, str], slot: str, ref: str) -> None:
+    """Add `slot → ref` to `out`, failing on conflicting duplicates."""
+    if not slot:
+        return
+    existing = out.get(slot)
+    if existing is not None and existing != ref:
+        die(
+            f"egress plan conflict: {slot} maps to both "
+            f"{existing!r} and {ref!r}. Two routes sharing a "
+            f"token slot must reference the same host env var."
+        )
+    out[slot] = ref
 
 
 def _yaml_str_escape(s: str) -> str:
@@ -239,6 +292,14 @@ def _route_to_yaml_fields(r: Route) -> dict[str, object]:
         if r.auth_header:
             inspect["auth_header"] = r.auth_header
         inspect["token_env"] = r.token_env
+        # aws-sigv4 supplementary fields.
+        if r.auth_scheme == "aws-sigv4":
+            if r.aws_secret_env:
+                inspect["aws_secret_env"] = r.aws_secret_env
+            if r.aws_session_env:
+                inspect["aws_session_env"] = r.aws_session_env
+            if r.aws_placeholder_env:
+                inspect["aws_placeholder_env"] = r.aws_placeholder_env
     if r.matches:
         matches_data: list[dict[str, object]] = []
         for entry in r.matches:
@@ -354,6 +415,9 @@ def egress_render_routes(
             lines.append(f'      auth_header: "{_yaml_str_escape(str(inspect["auth_header"]))}"')
         if "token_env" in inspect:
             lines.append(f'      token_env: "{_yaml_str_escape(str(inspect["token_env"]))}"')
+        for aws_key in ("aws_secret_env", "aws_session_env", "aws_placeholder_env"):
+            if aws_key in inspect:
+                lines.append(f'      {aws_key}: "{_yaml_str_escape(str(inspect[aws_key]))}"')
         if "matches" in inspect:
             lines.append("      matches:")
             for entry in inspect["matches"]:  # type: ignore[union-attr]
@@ -387,8 +451,15 @@ def egress_resolve_token_values(
         reserved = secret_ref.reserved_problem(token_ref)
         if reserved:
             raise MissingEnvVarError(token_ref, f"egress: {reserved}")
+        # aws-sigv4 session token slot: session_token is optional in AWS.
+        # An empty value is allowed; absence (None) is OK too.
+        is_session_slot = token_env.endswith("_SESSION")
         value = source.get(token_ref)
         if value is None:
+            if is_session_slot:
+                # Optional: no session token is fine.
+                out[token_env] = ""
+                continue
             raise MissingEnvVarError(
                 token_ref,
                 f"egress: secret '{token_ref}' is unset. Add it to the secrets "
@@ -397,6 +468,10 @@ def egress_resolve_token_values(
                 f"bottle.egress.routes.",
             )
         if not value:
+            if is_session_slot:
+                # Empty session token: OK, no session credentials.
+                out[token_env] = ""
+                continue
             raise MissingEnvVarError(
                 token_ref,
                 f"egress: secret '{token_ref}' is empty. The "
@@ -438,6 +513,12 @@ class Egress:
         # A per-session fake secret under a random env name: the gateway treats
         # it as sensitive and the agent gets it as bait.
         canary = secrets.token_urlsafe(32)
+        # Generate a placeholder AKID for aws-sigv4 routes. All such routes in
+        # a bottle share the same placeholder so stock AWS tooling picks it up
+        # from the environment (AWS_ACCESS_KEY_ID). The gateway verifies the
+        # request was signed with this AKID before re-signing with the real one.
+        has_sigv4 = any(r.auth_scheme == "aws-sigv4" for r in routes)
+        aws_placeholder_akid = _random_placeholder_akid() if has_sigv4 else ""
         return EgressPlan(
             slug=slug,
             routes_path=routes_path,
@@ -448,6 +529,7 @@ class Egress:
             canary_env=_random_canary_env(),
             audit_delivery=audit_delivery,
             firehose=firehose,
+            aws_placeholder_akid=aws_placeholder_akid,
         )
 
     def resolve_token_values(

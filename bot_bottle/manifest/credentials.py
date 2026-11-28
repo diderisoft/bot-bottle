@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 from .. import sigil_ref
 from ..credentials import (
-    ENV_KINDS, KIND_TOKEN,
+    ENV_KINDS, KIND_AWS, KIND_TOKEN,
     KNOWN_KINDS, CredentialRegistry, default_registry,
 )
 from .util import ManifestError, as_json_object, as_value_dict
@@ -220,6 +220,7 @@ def check_cred_refs(
     env_cred_vars: Mapping[str, str],
     route_cred_labels: frozenset[str],
     git_key_cred_labels: frozenset[str],
+    route_sigv4_labels: frozenset[str] = frozenset(),
 ) -> None:
     """Cross-validate `@label` references after all blocks are parsed.
 
@@ -237,6 +238,7 @@ def check_cred_refs(
         frozenset(env_cred_vars.values())
         | route_cred_labels
         | git_key_cred_labels
+        | route_sigv4_labels
     )
     for label in all_labels:
         if label not in credentials:
@@ -254,9 +256,26 @@ def check_cred_refs(
                 f"{cred.kind!r}; env vars only accept {', '.join(sorted(ENV_KINDS))}"
             )
 
-    # Kind checks for auth routes (checked in egress.py at parse time using
-    # the auth scheme; bearer/token/header need token, aws-sigv4 needs aws).
-    # Route-level kind checks are done there to keep context richer.
+    # Kind checks for bearer/token/header auth routes: must be `token` kind.
+    bearer_route_labels = route_cred_labels - route_sigv4_labels
+    for label in bearer_route_labels:
+        cred = credentials[label]
+        if cred.kind not in ENV_KINDS:
+            raise ManifestError(
+                f"bottle '{bottle}' egress route auth: credential {label!r} is kind "
+                f"{cred.kind!r}; bearer/token/header auth requires kind "
+                f"{', '.join(sorted(ENV_KINDS))}"
+            )
+
+    # Kind checks for aws-sigv4 auth routes: must be `aws` kind.
+    for label in route_sigv4_labels:
+        cred = credentials[label]
+        if cred.kind != KIND_AWS:
+            raise ManifestError(
+                f"bottle '{bottle}' egress route auth (type: aws-sigv4): "
+                f"credential {label!r} is kind {cred.kind!r}; "
+                f"aws-sigv4 requires kind 'aws'"
+            )
 
     # Kind checks for git-gate keys.
     for label in git_key_cred_labels:

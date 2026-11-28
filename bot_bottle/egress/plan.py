@@ -16,6 +16,10 @@ class EgressRoute(Route):
 
     token_ref: str = ""
     roles: tuple[str, ...] = ()
+    # Set for aws-sigv4 routes by _assign_token_slots to record the base slot
+    # index (e.g. "0") so sub-slots _AKID/_SECRET/_SESSION can be derived.
+    # Only used on the host side; never forwarded to the gateway.
+    aws_cred_base_slot: str = ""
 
 
 @dataclass(frozen=True)
@@ -32,3 +36,8 @@ class EgressPlan:
     audit_delivery: str = "best_effort"
     # `audit.firehose`: `full`, or `metadata` to keep bodies and headers out.
     firehose: str = "full"
+    # Placeholder AKID injected into the agent env for aws-sigv4 routes.
+    # Empty when no aws-sigv4 routes exist. The gateway reads the real AKID
+    # from EGRESS_TOKEN_N_AKID; the agent gets this fake AKID so stock AWS
+    # tooling sends a recognizable credential the gateway can verify.
+    aws_placeholder_akid: str = ""

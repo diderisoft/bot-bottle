@@ -82,6 +82,14 @@ class RoutePolicyResult:
     # The header `inject_authorization` goes in (lowercased).
     inject_header: str = "authorization"
     log_request: bool = False
+    # aws-sigv4: when True, the addon must re-sign the request using
+    # sigv4_credentials after stripping and DLP.
+    sigv4_resign: bool = False
+    # (akid, secret_access_key, session_token) — session_token may be "".
+    sigv4_credentials: tuple[str, str, str] = ("", "", "")
+    # The placeholder AKID the agent was given; we verify it is in the
+    # client's Authorization header before re-signing.
+    sigv4_placeholder: str = ""
 
 
 def credential_headers(route: Route | None) -> frozenset[str]:
@@ -137,9 +145,36 @@ def evaluate_route_policy(
         request_headers=effective_headers,
         deny_reason=config.deny_reason,
     )
+    is_blocked = decision.action == "block"
+
+    # aws-sigv4: instead of injecting a pre-formed Authorization header,
+    # populate the sigv4_* fields so the addon can re-sign after DLP.
+    if (
+        not is_blocked
+        and route is not None
+        and route.auth_scheme == "aws-sigv4"
+        and route.injects_auth
+    ):
+        akid = env.get(route.token_env, "")
+        secret = env.get(route.aws_secret_env, "")
+        session = env.get(route.aws_session_env, "") if route.aws_session_env else ""
+        placeholder = env.get(route.aws_placeholder_env, "") if route.aws_placeholder_env else ""
+        return RoutePolicyResult(
+            block_reason="",
+            block_code="",
+            strip_authorization=strip_authorization,
+            strip_headers=strip_headers,
+            inject_authorization=None,
+            inject_header="authorization",
+            log_request=config.log >= LOG_FULL,
+            sigv4_resign=True,
+            sigv4_credentials=(akid, secret, session),
+            sigv4_placeholder=placeholder,
+        )
+
     return RoutePolicyResult(
-        block_reason=decision.reason if decision.action == "block" else "",
-        block_code=decision.code if decision.action == "block" else "",
+        block_reason=decision.reason if is_blocked else "",
+        block_code=decision.code if is_blocked else "",
         strip_authorization=strip_authorization,
         strip_headers=strip_headers,
         inject_authorization=decision.inject_authorization,

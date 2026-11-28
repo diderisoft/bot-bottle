@@ -318,8 +318,8 @@ def _refuse_old_auth(where: str, auth: Mapping[str, object]) -> None:
 
 
 # `auth.type`, and the scheme each sends in `Authorization` ("" for `header`:
-# the raw value in the header `name`).
-AUTH_TYPES = {"bearer": "Bearer", "token": "token", "header": ""}
+# the raw value in the header `name`; "aws-sigv4" for SigV4 re-signing).
+AUTH_TYPES = {"bearer": "Bearer", "token": "token", "header": "", "aws-sigv4": "aws-sigv4"}
 OLD_AUTH_KEYS = ("scheme", "header", "token_ref")
 
 
@@ -331,6 +331,7 @@ def _parse_auth(label: str, bottle: str, host: str,
       { type: token,  value: secret:NAME }            Authorization: token <v>
       { type: header, name: X-Api-Key, value: ... }   X-Api-Key: <v> (raw)
       { type: bearer, value: @label }                 cred label resolved at launch
+      { type: aws-sigv4, keys: @label }               SigV4 re-signing at the gateway
     """
     auth = as_json_object(raw, f"{label} auth")
     if not auth:
@@ -339,15 +340,40 @@ def _parse_auth(label: str, bottle: str, host: str,
             f"is unauthenticated. Otherwise 'type' and 'value' are required.")
     if any(k in auth for k in OLD_AUTH_KEYS):
         _refuse_old_auth(f"bottle '{bottle}' egress route {host}", auth)
-    for k in auth:
-        if k not in ("type", "name", "value"):
-            raise ManifestError(f"{label} auth has unknown key {k!r}; only 'type', 'name' "
-                                f"(for a header) and 'value' are accepted")
     kind = auth.get("type")
     if not isinstance(kind, str) or kind not in AUTH_TYPES:
         shown = f" (was {kind!r})" if isinstance(kind, str) else ""
         raise ManifestError(f"{label} auth.type is required: one of "
                             f"{', '.join(AUTH_TYPES)}{shown}")
+
+    # aws-sigv4 uses `keys: @label` (not `value`); handle it specially.
+    if kind == "aws-sigv4":
+        for k in auth:
+            if k not in ("type", "keys"):
+                raise ManifestError(
+                    f"{label} auth has unknown key {k!r}; for type: aws-sigv4 "
+                    f"only 'type' and 'keys' are accepted"
+                )
+        keys = auth.get("keys")
+        if not isinstance(keys, str) or not keys:
+            raise ManifestError(
+                f"{label} auth.keys is required for type: aws-sigv4 "
+                f"(value: @label for a credential of kind aws)"
+            )
+        if not is_cred_ref(keys):
+            raise ManifestError(
+                f"{label} auth.keys for type: aws-sigv4 must be a credential "
+                f"reference (@label), not a secret or literal"
+            )
+        cred_label = parse_cred_label(keys)
+        # Return (scheme="aws-sigv4", header="", token_ref="", from_env=False,
+        #         cred_label=cred_label). The host controller resolves cred_label.
+        return ("aws-sigv4", "", "", False, cred_label)
+
+    for k in auth:
+        if k not in ("type", "name", "value"):
+            raise ManifestError(f"{label} auth has unknown key {k!r}; only 'type', 'name' "
+                                f"(for a header) and 'value' are accepted")
     name = auth.get("name")
     if kind != "header":
         if name is not None:
