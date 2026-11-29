@@ -173,6 +173,16 @@ def _lockfile_names(cwd: Path) -> list[str]:
     return [f for f in candidates if (cwd / f).is_file()]
 
 
+def _vault_labels(host_root: Path) -> list[str] | None:
+    """The minter policy's labels when this is the admin host, else None."""
+    # pylint: disable=import-outside-toplevel
+    from ..admin_host import is_admin_host
+    from ..minter import load_policy
+    if not is_admin_host(host_root):
+        return None
+    return sorted(load_policy(host_root).credentials)
+
+
 def _build_prompt(
     task: str,
     library: list[dict[str, Any]],
@@ -181,6 +191,7 @@ def _build_prompt(
     secret_names: list[str],
     *,
     turns: "list[Turn] | None" = None,
+    vault_labels: "list[str] | None" = None,
 ) -> str:
     sections = [
         f"Task: {task}",
@@ -201,6 +212,10 @@ def _build_prompt(
         "Secret names (values never shown):",
         json.dumps(secret_names, indent=2),
         "",
+        *(["This host is the admin host. Its minter policy's credentials, for "
+           "`source: vault` (`settings: {label: ...}`) in a host bottle:",
+           json.dumps(vault_labels, indent=2), ""] if vault_labels is not None else
+          ["This host isn't the admin host: don't propose `source: vault`.", ""]),
         "Respond with a single JSON object as described in your system prompt. Give it a "
         "\"summary\" key too: the gist for the person deciding, at most two short "
         "sentences and 120 characters, no markdown, shaped \"Builds on <bottles>. Adds "
@@ -326,14 +341,17 @@ def architect_suggest(
     library: list[dict[str, Any]] = []
     forges: list[dict[str, Any]] = []
     secret_names: list[str] = []
+    vault_labels: list[str] | None = None
     try:
         library = _host_library(host_root, dirs)
         forges = _forges(described or {})
         secret_names = _secret_names(host_root)
+        vault_labels = _vault_labels(host_root)
     except Exception:  # pylint: disable=broad-exception-caught
         pass
 
-    prompt = _build_prompt(task, library, project_meta, forges, secret_names, turns=turns)
+    prompt = _build_prompt(task, library, project_meta, forges, secret_names, turns=turns,
+                           vault_labels=vault_labels)
     raw = run(architect, prompt)
     proposal = _parse_and_repair(raw)
     if proposal is None:

@@ -415,3 +415,21 @@ class TestDecideAll(_Dirs):
                 p2, _said, event = edits.decide_all(p, self.dirs, take=True)
         self.assertEqual([], p2.edits)
         self.assertIn("example", event)
+
+class WithoutATerminal(_Dirs):
+    """Only the guided view asks about each edit; elsewhere they're skipped,
+    and said so: agent and credential edits too, never silently."""
+
+    def test_every_kind_is_named_as_skipped(self) -> None:
+        from bot_bottle.cli.commands.guided import skipped_edits
+        p = _proposal(overlay=[ProposalOverlayEdit("claude", apt=["flyctl"])],
+                      credential=[ProposalCredentialEdit("fly-token", "secret", {"secret": "F"})])
+        self.assertEqual("skipped the suggested edits to claude's image, credential fly-token; "
+                         "`bot-bottle start` on a terminal reviews them", skipped_edits(p))
+
+    def test_every_kind_is_dropped(self) -> None:
+        from bot_bottle.cli.commands.guided import without_edits
+        p = _proposal(overlay=[ProposalOverlayEdit("claude", apt=["flyctl"])],
+                      credential=[ProposalCredentialEdit("fly-token", "secret", {"secret": "F"})])
+        again = without_edits(p, self.dirs)
+        self.assertEqual(([], [], []), (again.edits, again.overlay_edits, again.credential_edits))

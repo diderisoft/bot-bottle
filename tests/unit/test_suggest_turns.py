@@ -38,5 +38,31 @@ class TestTurns(unittest.TestCase):
         self.assertNotIn("conversation so far", _build_prompt("t", [], {}, [], []))
 
 
+class AdminHost(unittest.TestCase):
+    """The architect is told whether this is the admin host, and the minter's
+    labels when it is: its prompt says to prefer `source: vault` then."""
+
+    def test_the_minter_labels_on_the_admin_host(self) -> None:
+        prompt = _build_prompt("t", [], {}, [], [], vault_labels=["fly-token"])
+        self.assertIn("This host is the admin host", prompt)
+        self.assertIn('"fly-token"', prompt)
+
+    def test_elsewhere_no_vault(self) -> None:
+        self.assertIn("isn't the admin host", _build_prompt("t", [], {}, [], []))
+
+    def test_vault_labels_read_from_the_policy(self) -> None:
+        import tempfile
+        from pathlib import Path
+        from bot_bottle.minter import MinterPolicy, MinterPolicyEntry, save_policy
+        from bot_bottle.suggest.architect import _vault_labels  # pyright: ignore[reportPrivateUsage]
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.assertIsNone(_vault_labels(root))  # no age key: not the admin host
+        (root / "age_key").write_text("00" * 32)
+        save_policy(MinterPolicy(credentials={
+            "b": MinterPolicyEntry(label="b", source="vault:b"),
+            "a": MinterPolicyEntry(label="a", source="vault:a")}), root)
+        self.assertEqual(["a", "b"], _vault_labels(root))
+
+
 if __name__ == "__main__":
     unittest.main()
