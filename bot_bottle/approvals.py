@@ -441,6 +441,23 @@ def route_lines(request: Request, *, host_width: int = 0,
     return lines
 
 
+def finding_lines(request: Request) -> list[str]:
+    """A gitleaks-allow request's findings, one line each ("gitleaks: rule=X
+    file=Y line=N"), from the hook's `finding N:` blocks; none for any other."""
+    if request.tool != TOOL_GITLEAKS_ALLOW:
+        return []
+    findings: list[dict[str, str]] = []
+    for raw in request.proposed.splitlines():
+        text = raw.strip()
+        if text.startswith("finding ") and text.endswith(":"):
+            findings.append({})
+        elif findings and ": " in text:
+            key, value = text.split(": ", 1)
+            findings[-1].setdefault(key, value)
+    return [f"gitleaks: rule={f['rule']} file={f['file']} line={f['line']}"
+            for f in findings if {"rule", "file", "line"} <= f.keys()]
+
+
 def card_message(lines: list[str]) -> str:
     """An approval card's text: one line per line. The console reads it line
     by line, and some lines carry what the agent wrote (its why, a prompt, a
@@ -461,7 +478,7 @@ def session_project(session: str) -> Path | None:
 
 
 __all__ = ["ALLOW_ONCE", "ALLOW_PROJECT", "DECISIONS", "DENY", "KeepTarget", "Request", "answer",
-           "bottle_text", "card_message", "forge_connected", "keep", "keep_grant", "keep_target",
-           "manifest_route",
+           "bottle_text", "card_message", "finding_lines", "forge_connected", "keep", "keep_grant",
+           "keep_target", "manifest_route",
            "project_bottle_path", "read_bottle", "route_lines", "save_bottle", "save_to_project",
            "session_project", "trust_project_bottle", "with_grant", "with_routes"]
