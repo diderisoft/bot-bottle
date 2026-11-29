@@ -12,6 +12,8 @@ coding agent, defined in a single small Markdown file. Here's a simple bottle,
 
 ```yaml
 git_gate:
+  forges:
+    github.com: { kind: github }
   repos: [github.com/acme/app:write]
 egress:
   routes:
@@ -81,7 +83,8 @@ hold them. Route credentials and logins are added to requests on the way out,
 so the agent only sees a placeholder. A secret in a bottle's `env:` is the
 exception: it reaches the agent as its real value.
 
-Reference: [secrets](reference/secrets.md).
+Reference: [secrets](reference/secrets.md),
+[credentials](reference/credentials.md).
 
 ## Projects
 

@@ -17,10 +17,12 @@ Secrets live on the host. Bottles refer to them by name. The gateway adds most o
 | Gitea token, or GitHub with `--transport deploy-key` | secrets file | the host, which mints a deploy key per repo for git-gate | nothing |
 | GitHub token, HTTPS transport | secrets file | the gateway's memory, for git-gate | nothing |
 | Canary | made per launch | the agent's env and the gateway | a decoy value |
+| `credentials:` entry, used as `@label` | its source: the secrets file, a host login, a file, AWS, Gitea or the admin vault | the gateway, or git-gate for a key | the placeholder `@label`, or the real value with `agent_can_read` |
 
 - The secrets file is plain text, readable only by your user.
 - Bottles and agents name secrets. They never hold a value.
 - A value typed at a `?` or `secret:?` prompt is never written to the secrets file. A missing `secret:NAME` is saved only if you agree.
+- A credential is a secret given a label in a bottle's `credentials:` block. The host mints, renews and retires it, and its value can come from outside the secrets file. See [credentials.md](credentials.md).
 
 ## Where secrets are stored
 
@@ -115,7 +117,7 @@ egress:
 
 The gateway sends `Authorization: Bearer <value>` to that host. `type: token` sends `Authorization: token <value>`. `type: header` with a `name` puts the value, raw, in that header instead.
 
-`value` is `secret:NAME` or `secret:${VAR}`. A plain `?`, `${VAR}` or `secret:?` is refused here. A missing or empty value fails the launch, naming the secret. A `passthrough` route can't carry a token. The route fields are in [manifest.md](manifest.md#egress-routes).
+`value` is `secret:NAME`, `secret:${VAR}` or a credential's `@label` ([credentials.md](credentials.md#label-references)). A plain `?`, `${VAR}` or `secret:?` is refused here. A missing or empty value fails the launch, naming the secret. A `passthrough` route can't carry a token. The route fields are in [manifest.md](manifest.md#egress-routes).
 
 ### Forges
 
@@ -128,7 +130,7 @@ The token goes into the secrets file as `BB_HOST_FORGE_<HOST>__<USER>_TOKEN`, he
 - Each part is upper-cased, with each run of other characters as one `_`. So `__` only ever separates the host from the user.
 - Two forges or users that differ only in punctuation would share a name. Connecting the second is refused until the first is removed.
 
-A bottle grants repos (`gitea.example.com/acme/app:write`) and never names a token. A bottle with a `credentials:` block, or a `token` in a forge description, fails to load. Details are in [git-gate.md](git-gate.md#forges-and-one-line-grants).
+A bottle grants repos (`gitea.example.com/acme/app:write`) and never names a token. A forge token in a bottle's `credentials:` block, the old format, fails to load. So does a `token` in a forge description. A `credentials:` block whose every entry has a `source:` is the [credentials block](credentials.md). Details are in [git-gate.md](git-gate.md#forges-and-one-line-grants).
 
 A github.com token from the bot-bottle GitHub App expires. The file keeps `_REFRESH`, `_EXPIRES` and `_CLIENT_ID` lines beside it, and the host renews it.
 
@@ -199,11 +201,14 @@ To change a value, edit the file, set it from the console, or run `forge connect
 | Claude or Codex login | log in again on the host | updated within seconds, or five minutes for a Keychain login. See [Forwarded host logins](host-controller.md#forwarded-host-logins). |
 | GitHub token, HTTPS transport | `bot-bottle forge connect github`, or automatic renewal | the gateway gets the new token within four minutes |
 | Gitea or deploy-key token | `bot-bottle forge connect <url>` again | keep the deploy keys minted at launch |
+| `credentials:` entry | its source, such as `bot-bottle vault rotate` | get a renewed value only when it expires. See [Renewal](credentials.md#renewal). |
 
 A resume resolves every secret again. A bottle with `preserve_container` on docker or macos-container keeps the env it was created with. `bot-bottle resume --fresh <bottle>` starts a new guest that reads the new values ([backends.md](backends.md#keeping-the-guest)).
 
 To remove a secret, delete its line from the file. No command removes one, and the console can only set values. `bot-bottle uninstall --purge` deletes the whole `~/.bot-bottle`, secrets file included.
 
-## Planned
+## The admin host vault
 
-An encrypted vault is planned and not yet available. It will keep secrets in the OS keychain and sync them end-to-end encrypted between your hosts. Until then, the secrets file is the store.
+An admin host also keeps an encrypted vault (`bot-bottle vault`). Only bottles on that host can use it, through a `source: vault` credential. See [credentials.md](credentials.md#admin-host).
+
+The secrets file is still the store for everything else. Syncing secrets between hosts isn't available.
