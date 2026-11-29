@@ -145,6 +145,25 @@ class TestMintCredBlock(unittest.TestCase):
                     plan.egress_plan, token_env_map=token_env_map))
         return plan
 
+    def test_agent_can_read_is_refused_when_its_issuer_says_no(self) -> None:
+        # The admin host's minter policy says agent_can_read: false.
+        from bot_bottle.control.hostctl.cred_mint import mint_cred_block
+
+        class _Unreadable(_FakeMintProvider):
+            def mint(self, label: str, bottle_id: str, settings: Mapping[str, object],
+                     secrets: object, *, minted_creds: Any = None) -> MintedCredential:
+                return dataclasses.replace(super().mint(label, bottle_id, settings, secrets),
+                                           readable=False)
+
+        reg = _registry_with(_Unreadable())
+        plan = self._plan(
+            bottle_extra={"credentials": {"mylogin": {"source": _FAKE_SOURCE,
+                                                      "agent_can_read": True}}},
+            token_env_map={"EGRESS_TOKEN_0": "__cred__mylogin"},
+        )
+        with self.assertRaisesRegex(ValueError, "doesn't let the agent read it"):
+            mint_cred_block(plan, _SLUG, MappingSecrets({}), registry=reg)
+
     def test_no_credentials_block_returns_unchanged(self) -> None:
         from bot_bottle.control.hostctl.cred_mint import mint_cred_block
         plan = self._plan()

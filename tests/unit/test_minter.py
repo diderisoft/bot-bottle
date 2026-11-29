@@ -288,6 +288,22 @@ class TestHostAllowed(TmpCase):
 
 
 class TestIssueCredential(TmpCase):
+    def test_says_whether_the_agent_may_read_it(self) -> None:
+        from bot_bottle.minter import (MinterPolicy, MinterPolicyEntry, issue_credential,
+                                       save_policy)
+        root = self.tmp_path / "bb"
+        root.mkdir()
+        (root / "secrets").write_text("A=1\nB=2\n", encoding="utf-8")
+        (root / "secrets").chmod(0o600)
+        self.patch("bot_bottle.paths.host_secrets_path", return_value=root / "secrets")
+        save_policy(MinterPolicy(credentials={
+            "a": MinterPolicyEntry(label="a", source="secret:A", allow_hosts=["*"]),
+            "b": MinterPolicyEntry(label="b", source="secret:B", allow_hosts=["*"],
+                                   agent_can_read=True),
+        }), root)
+        self.assertFalse(issue_credential("a", "node", root).readable)
+        self.assertTrue(issue_credential("b", "node", root).readable)
+
     def test_missing_label_raises(self) -> None:
         tmp_path = self.tmp_path
         from bot_bottle.minter import MinterError, issue_credential

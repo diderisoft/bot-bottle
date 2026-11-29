@@ -314,6 +314,7 @@ def issue_credential(
         values={"token": value},
         expires_at=None,
         principal=f"minter:{label}",
+        readable=entry.agent_can_read,
     )
 
 
