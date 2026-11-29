@@ -159,6 +159,15 @@ def egress_manifest_routes(
     return tuple(out)
 
 
+# An aws credential's fields and the token-ref suffix of the gateway slot
+# each fills: `__cred__<label>__akid` and so on.
+AWS_FIELD_SUFFIXES = {
+    "access_key_id": "__akid",
+    "secret_access_key": "__secret",
+    "session_token": "__session",
+}
+
+
 def cred_token_ref(label: str, cred: "ManifestCredential | None") -> str:
     """The `token_ref` name for an `@label` credential route.
 
