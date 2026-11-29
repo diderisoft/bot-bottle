@@ -1,0 +1,193 @@
+# Check whether any agent harness has a newer release and, if so, update the
+# pinned version(s) and open a PR.
+#
+# Runs weekly (Monday 06:00 UTC) and on-demand. One PR per run; force-pushes
+# the branch so a re-run supersedes any open draft without opening a second PR.
+#
+# Harnesses covered:
+#   claude  — @anthropic-ai/claude-code (npm)
+#   codex   — openai/codex (GitHub releases, rust-v* tags)
+#   pi      — @earendil-works/pi-* (npm, versioned in lockstep)
+
+name: update-harnesses
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'   # every Monday at 06:00 UTC
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # persist-credentials so we can push the update branch.
+          persist-credentials: true
+
+      - name: Set up Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      # --- Claude Code ---
+
+      - name: Check @anthropic-ai/claude-code
+        id: claude
+        run: |
+          current=$(node -pe \
+            "require('./bot_bottle/contrib/claude/package.json') \
+              .dependencies['@anthropic-ai/claude-code']")
+          latest=$(npm view @anthropic-ai/claude-code version --json 2>/dev/null | tr -d '"')
+          echo "current=${current}  latest=${latest}"
+          if [ -z "$latest" ] || [ "$current" = "$latest" ]; then
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+          else
+            cd bot_bottle/contrib/claude
+            npm install "@anthropic-ai/claude-code@${latest}" \
+              --save-exact --no-fund --no-audit --no-progress
+            echo "updated=true"  >> "$GITHUB_OUTPUT"
+            echo "version=${latest}" >> "$GITHUB_OUTPUT"
+            echo "summary=Claude Code \`${current}\` → \`${latest}\`" >> "$GITHUB_OUTPUT"
+          fi
+
+      # --- Codex ---
+
+      - name: Check openai/codex
+        id: codex
+        run: |
+          current=$(sed -n 's/^ARG CODEX_VERSION=//p' \
+            bot_bottle/contrib/codex/Dockerfile)
+          # Latest non-prerelease with a rust-v tag.
+          latest=$(curl -fsSL \
+            "https://api.github.com/repos/openai/codex/releases?per_page=20" \
+            | python3 -c "
+          import json, re, sys
+          for r in json.load(sys.stdin):
+              m = re.fullmatch(r'rust-v([\d.]+)', r['tag_name'])
+              if m and not r['prerelease'] and not r['draft']:
+                  print(m.group(1))
+                  break
+          " 2>/dev/null)
+          echo "current=${current}  latest=${latest}"
+          if [ -z "$latest" ] || [ "$current" = "$latest" ]; then
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+          else
+            # Update the Dockerfile ARG.
+            sed -i "s/^ARG CODEX_VERSION=.*/ARG CODEX_VERSION=${latest}/" \
+              bot_bottle/contrib/codex/Dockerfile
+            # Fetch the upstream SHA256SUMS and keep only the two Linux musl
+            # entries that the Dockerfile verifies.
+            curl -fsSL \
+              "https://github.com/openai/codex/releases/download/rust-v${latest}/codex-package_SHA256SUMS" \
+              | grep -E \
+                'codex-package-(aarch64|x86_64)-unknown-linux-musl\.tar\.gz$' \
+              > bot_bottle/contrib/codex/codex-package_SHA256SUMS
+            # Sanity: must have exactly two entries.
+            count=$(wc -l < bot_bottle/contrib/codex/codex-package_SHA256SUMS)
+            if [ "$count" -ne 2 ]; then
+              echo "::error::Expected 2 SHA256 entries for Codex ${latest}, got ${count}"
+              exit 1
+            fi
+            echo "updated=true"  >> "$GITHUB_OUTPUT"
+            echo "version=${latest}" >> "$GITHUB_OUTPUT"
+            echo "summary=Codex \`${current}\` → \`${latest}\`" >> "$GITHUB_OUTPUT"
+          fi
+
+      # --- Pi ---
+      # @earendil-works/pi-* packages release in lockstep; use pi-coding-agent
+      # as the sentinel and update all four to its latest version.
+
+      - name: Check @earendil-works/pi-coding-agent
+        id: pi
+        run: |
+          current=$(node -pe \
+            "require('./bot_bottle/contrib/pi/package.json') \
+              .dependencies['@earendil-works/pi-coding-agent']")
+          latest=$(npm view @earendil-works/pi-coding-agent version --json \
+            2>/dev/null | tr -d '"')
+          echo "current=${current}  latest=${latest}"
+          if [ -z "$latest" ] || [ "$current" = "$latest" ]; then
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+          else
+            cd bot_bottle/contrib/pi
+            npm install \
+              "@earendil-works/pi-coding-agent@${latest}" \
+              "@earendil-works/pi-agent-core@${latest}" \
+              "@earendil-works/pi-ai@${latest}" \
+              "@earendil-works/pi-tui@${latest}" \
+              --save-exact --no-fund --no-audit --no-progress
+            echo "updated=true"  >> "$GITHUB_OUTPUT"
+            echo "version=${latest}" >> "$GITHUB_OUTPUT"
+            echo "summary=Pi \`${current}\` → \`${latest}\`" >> "$GITHUB_OUTPUT"
+          fi
+
+      # --- Open PR ---
+
+      - name: Open or update PR
+        if: >
+          steps.claude.outputs.updated == 'true' ||
+          steps.codex.outputs.updated == 'true' ||
+          steps.pi.outputs.updated == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          BRANCH="chore/update-harnesses"
+          SUMMARIES=()
+          [ "${{ steps.claude.outputs.updated }}" = "true" ] && \
+            SUMMARIES+=("${{ steps.claude.outputs.summary }}")
+          [ "${{ steps.codex.outputs.updated }}" = "true" ] && \
+            SUMMARIES+=("${{ steps.codex.outputs.summary }}")
+          [ "${{ steps.pi.outputs.updated }}" = "true" ] && \
+            SUMMARIES+=("${{ steps.pi.outputs.summary }}")
+
+          # Comma-joined list for the title: "Claude Code `x` → `y`, Codex …"
+          IFS=', '
+          TITLE="chore: update agent harnesses (${SUMMARIES[*]})"
+          unset IFS
+
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add \
+            bot_bottle/contrib/claude/package.json \
+            bot_bottle/contrib/claude/package-lock.json \
+            bot_bottle/contrib/codex/Dockerfile \
+            bot_bottle/contrib/codex/codex-package_SHA256SUMS \
+            bot_bottle/contrib/pi/package.json \
+            bot_bottle/contrib/pi/package-lock.json
+          git commit -m "$TITLE"
+          git push --force origin "$BRANCH"
+
+          # Reuse an open PR; create one if none exists.
+          EXISTING=$(gh pr list --head "$BRANCH" --state open --json number \
+            --jq '.[0].number')
+          if [ -n "$EXISTING" ]; then
+            gh pr edit "$EXISTING" --title "$TITLE"
+            echo "Updated PR #${EXISTING}"
+          else
+            PR_BODY=$(printf '%s\n' \
+              "Automated harness version bump." \
+              "" \
+              "Updated:" \
+              "${SUMMARIES[@]/#/- }" \
+              "" \
+              "CI will build and verify the new images before this merges.")
+            gh pr create \
+              --title  "$TITLE" \
+              --body   "$PR_BODY" \
+              --head   "$BRANCH" \
+              --base   main
+          fi
