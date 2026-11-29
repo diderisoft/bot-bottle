@@ -107,7 +107,7 @@ the secrets file as for any route ([secrets.md](secrets.md#route-tokens)).
 | `file` | reads the file. `~` is expanded. A token is the trimmed content. The public key defaults to the private key's path plus `.pub`, and is empty when that file is missing. |
 | `gitea_deploy_key` | makes an ed25519 key pair and registers the public half on `repo`, titled `bot-bottle:<bottle>:<label>`. Teardown deletes it. `token` is a Gitea token, usually `@label`. |
 | `profile` | runs `aws configure export-credentials --profile <profile> --format process` on the host, with a 30-second timeout. Needs the `aws` CLI. |
-| `assume_role` | calls STS `AssumeRole`, signed with the stdlib. `base: "@label"` names the `aws` credential to call as. Without it, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the host controller's environment are used. |
+| `assume_role` | calls STS `AssumeRole`, signed with the stdlib. `base: "@label"` names the `aws` credential to call as, minted or `secret`, at launch and at each renewal. A named base that's missing fails. With no `base`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the host controller's environment are used. |
 | `vault` | asks the [minter](#the-minter) for its policy entry `label` (default: this credential's label). Works only on the [admin host](#admin-host). |
 
 `assume_role` defaults: `session_name` is the label with `-` as `_`,
@@ -203,8 +203,13 @@ about every 5. A rotated value reaches running bottles that way.
 ### After a host controller restart
 
 The host controller re-mints each adopted bottle's credentials from the host
-secrets file and pushes them to the same egress slots. It rewrites git-gate
-key files at mode 0600, then registers them for renewal.
+secrets file and pushes them to the same egress slots. `@label` settings are
+resolved as at launch. It rewrites git-gate key files at mode 0600, then
+registers them for renewal.
+
+A Gitea deploy key is made again: the old one's private half went with the
+restart. Gitea refuses a second key of the same title, so the old key, titled
+`bot-bottle:<bottle>:<label>`, is deleted first.
 
 The adoption record keeps each credential's label, source, kind, settings,
 egress slots, repo names and `agent_can_read`, never a value. Only
@@ -214,6 +219,8 @@ credentials that need a live value are kept:
 - every `ssh-key` that backs a git-gate repo
 - every readable credential, whose values the orchestrator holds in memory
   only. The re-mint gives them to it again, and later renewals push them too.
+- every credential one of those names in a setting, such as a deploy key's
+  Gitea token
 
 ## Readable credentials
 

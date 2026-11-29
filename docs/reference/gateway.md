@@ -253,7 +253,7 @@ request"):
 | Request | Why |
 |---|---|
 | a presigned URL, `X-Amz-Algorithm` in the query | only header signing is re-signed |
-| `x-amz-content-sha256: STREAMING-AWS4-HMAC-SHA256-PAYLOAD` | chunk signatures can't be re-signed. The message says to use `UNSIGNED-PAYLOAD` (`aws_request_checksum_calculation=when_required`). |
+| `x-amz-content-sha256: STREAMING-…` other than `STREAMING-UNSIGNED-PAYLOAD-TRAILER` (HMAC or ECDSA, with or without a trailer) | chunk signatures can't be re-signed. The message says to use `UNSIGNED-PAYLOAD` (`aws_request_checksum_calculation=when_required`). |
 | no `Authorization` header | nothing to re-sign |
 | an `Authorization` header that isn't `AWS4-HMAC-SHA256 Credential=…` | not SigV4 |
 | an AKID other than the placeholder | not signed with the bottle's placeholder |
