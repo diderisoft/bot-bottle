@@ -75,7 +75,7 @@ load.
 | `gitea_deploy_key` | `ssh-key` | `api_url`, `token`, `repo` (all required), `read_only` (default `true`) | allowed | until teardown, then revoked |
 | `profile` | `aws` | `profile` (required) | host only | the profile's, renewed |
 | `assume_role` | `aws` | `role_arn` (required), `base`, `session_name`, `duration_seconds`, `external_id`, `region` | allowed | `duration_seconds`, renewed |
-| `vault` | `token` | `label` | host only | doesn't expire |
+| `vault` | `token` | `label` | host only | read again every few minutes |
 
 "Host only" sources spend something personal to the host, such as your login,
 a key file or a whole AWS profile. A project's bottle (`./<name>`, the repo's)
@@ -189,7 +189,9 @@ lifetime.
 | `RENEW_BEFORE_FRACTION` | 0.20 |
 
 A credential without an expiry is never renewed. So a running bottle keeps
-`secret`, `file`, `vault` and deploy-key values from launch.
+`secret`, `file` and deploy-key values from launch. A `vault` credential
+stands for 15 minutes (`VAULT_RECHECK`), so the renewer reads the vault again
+about every 5. A rotated value reaches running bottles that way.
 
 - A renewed credential's fields reach the orchestrator in one update,
   `POST /bottles/<id>/secrets`. The gateway never sees half an old credential
@@ -205,9 +207,13 @@ secrets file and pushes them to the same egress slots. It rewrites git-gate
 key files at mode 0600, then registers them for renewal.
 
 The adoption record keeps each credential's label, source, kind, settings,
-egress slots and repo names, never a value. Only credentials that need a
-live value are kept: those not from `source: secret` that fill an egress
-slot, and every `ssh-key` that backs a git-gate repo.
+egress slots, repo names and `agent_can_read`, never a value. Only
+credentials that need a live value are kept:
+
+- those not from `source: secret` that fill an egress slot
+- every `ssh-key` that backs a git-gate repo
+- every readable credential, whose values the orchestrator holds in memory
+  only. The re-mint gives them to it again, and later renewals push them too.
 
 ## Readable credentials
 
@@ -375,12 +381,8 @@ reported policy from a host that no longer is one.
 - **The vault is local.** Only bottles on the admin host can use
   `source: vault`, so `allow_hosts` only ever sees the admin host's own node
   id. No host can ask another host's minter yet.
-- **Rotating a vault value doesn't reach running bottles.** A `vault`
-  credential has no expiry, so it's never renewed.
-- **`agent_can_read` does nothing on `source: secret`.** Only minted
-  credentials are served by `bb-credential`.
 - **Readable credentials are in the orchestrator's memory only.** An
-  orchestrator restart loses them. A bottle re-adopted after a host
-  controller restart doesn't push them again, even on renewal.
+  orchestrator restart loses them until the next renewal, or a host
+  controller restart, gives them again.
 - A readable credential is the real value. The agent can send it to any host
   its bottle allows.
