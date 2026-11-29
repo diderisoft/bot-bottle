@@ -547,5 +547,28 @@ class TestStatusFor(unittest.TestCase):
         self.assertEqual({"alpha", "beta"}, labels)
 
 
+class TestCredentialStatusQuery(unittest.TestCase):
+    """The console's `credential_status`: metadata only, for a running agent."""
+
+    def ask(self, running: dict[str, str], bottles: object) -> dict[str, object]:
+        import asyncio
+        from bot_bottle.control.hostctl.credential_renewer import credential_status
+        return asyncio.run(credential_status({"agent_id": "a1", "request_id": "q1"},
+                                             running, bottles))
+
+    def test_a_running_agents_credentials(self) -> None:
+        bottles = mock.Mock()
+        bottles.cred_renewer.status_for.return_value = [{"label": "gh", "kind": "token"}]
+        reply = self.ask({"a1": "b1"}, bottles)
+        self.assertEqual({"type": "credentials_status", "request_id": "q1", "agent_id": "a1",
+                          "credentials": [{"label": "gh", "kind": "token"}]}, reply)
+        bottles.cred_renewer.status_for.assert_called_once_with("b1")
+
+    def test_an_agent_not_running_here(self) -> None:
+        self.assertIn("isn't running", str(self.ask({}, mock.Mock())["error"]))
+
+    def test_a_host_controller_without_a_renewer(self) -> None:
+        self.assertIn("doesn't support", str(self.ask({"a1": "b1"}, object())["error"]))
+
 if __name__ == "__main__":
     unittest.main()
