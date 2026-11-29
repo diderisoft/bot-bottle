@@ -275,11 +275,7 @@ def _build_slots(
     """
     if minted.kind == KIND_AWS:
         # Synthetic sub-refs: __cred__LABEL__akid/secret/session
-        FIELD_TO_SUFFIX: dict[str, str] = {
-            "access_key_id": "__akid",
-            "secret_access_key": "__secret",
-            "session_token": "__session",
-        }
+        from ...egress.service import AWS_FIELD_SUFFIXES as FIELD_TO_SUFFIX  # pylint: disable=import-outside-toplevel
         out: dict[str, tuple[str, ...]] = {}
         for field_name in minted.values:
             suffix = FIELD_TO_SUFFIX.get(field_name)

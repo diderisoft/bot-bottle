@@ -327,6 +327,25 @@ class TestCredBlockFor(unittest.TestCase):
         )
         self.assertIsNone(cred_block_for(plan))
 
+    def test_an_aws_credential_is_stored_with_its_field_slots(self) -> None:
+        # Its fields fill `<ref>__akid` and so on, never `<ref>`: matched on
+        # `<ref>` it was never adopted, so a restarted host controller stopped
+        # renewing it and AWS calls failed once it expired.
+        plan = self._plan(
+            bottle_extra={"credentials": {"aws-dev": {
+                "source": "assume_role", "role_arn": "arn:aws:iam::1:role/dev"}}},
+            token_env_map={"EGRESS_TOKEN_0": "__cred__aws-dev__akid",
+                           "EGRESS_TOKEN_0_SECRET": "__cred__aws-dev__secret",
+                           "EGRESS_TOKEN_0_SESSION": "__cred__aws-dev__session"},
+        )
+        result = cred_block_for(plan)
+        assert result is not None
+        (entry,) = result.entries
+        self.assertEqual({"access_key_id": ("EGRESS_TOKEN_0",),
+                          "secret_access_key": ("EGRESS_TOKEN_0_SECRET",),
+                          "session_token": ("EGRESS_TOKEN_0_SESSION",)},
+                         {k: tuple(v) for k, v in entry.slots.items()})
+
     def test_host_login_source_stored(self) -> None:
         plan = self._plan(
             bottle_extra={"credentials": {"mylogin": {"source": _FAKE_SOURCE}}},

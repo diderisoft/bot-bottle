@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from .. import bottle_state
-from ..credentials import KIND_SSH_KEY
+from ..credentials import KIND_AWS, KIND_SSH_KEY
 from ..git_gate.provision import DeployKeyRef, deploy_key_refs
 
 if TYPE_CHECKING:
@@ -102,7 +102,7 @@ def record_for(plan: "BottlePlan", bottle: "Bottle") -> AdoptionRecord:
 def cred_block_for(plan: "BottlePlan") -> AdoptedCredBlock | None:
     """The `credentials:` block entries that need live values on restart."""
     # pylint: disable-next=import-outside-toplevel
-    from ..egress.service import cred_token_ref
+    from ..egress.service import AWS_FIELD_SUFFIXES, cred_token_ref
     credentials = getattr(plan.manifest.bottle, "credentials", {})
     if not credentials:
         return None
@@ -131,14 +131,20 @@ def cred_block_for(plan: "BottlePlan") -> AdoptedCredBlock | None:
             if cred.source == "secret":
                 continue
             token_ref = cred_token_ref(label, cred)
-            matching = [slot for slot, ref in plan.egress_plan.token_env_map.items()
-                        if ref == token_ref]
-            if not matching:
+            token_map = plan.egress_plan.token_env_map
+            # A token fills slots under its ref; an aws credential's fields
+            # each fill their own (`<ref>__akid`, ...), so a restarted host
+            # controller can re-mint and keep renewing it.
+            refs = ({"token": token_ref} if cred.kind != KIND_AWS else
+                    {f: f"{token_ref}{suffix}" for f, suffix in AWS_FIELD_SUFFIXES.items()})
+            slots = {field: [slot for slot, ref in token_map.items() if ref == want]
+                     for field, want in refs.items()}
+            slots = {field: found for field, found in slots.items() if found}
+            if not slots:
                 continue
             entries.append(AdoptedCredEntry(
                 label=label, source=cred.source, kind=cred.kind,
-                settings=dict(cred.settings),
-                slots={"token": matching} if cred.kind == "token" else {},
+                settings=dict(cred.settings), slots=slots,
             ))
     return AdoptedCredBlock(tuple(entries)) if entries else None
 
