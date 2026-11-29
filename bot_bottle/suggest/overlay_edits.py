@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from ..contract.yaml_subset import parse_frontmatter, serialize_yaml_subset
-from ..manifest.agent import APT_PACKAGE_RE
+from ..manifest.agent import APT_PACKAGE_RE, agent_from_frontmatter
 from .proposal import ProposalOverlayEdit
 
 
@@ -21,8 +21,12 @@ class OverlayEditError(ValueError):
 
 
 def agent_path(edit: ProposalOverlayEdit, agent_dir: Path) -> Path:
-    """The agent file `edit` modifies."""
-    return agent_dir / f"{edit.agent}.md"
+    """The agent file `edit` modifies: one in `agent_dir`, never elsewhere
+    (the architect names it; `../bottles/x` would edit a bottle)."""
+    name = edit.agent
+    if not name or name.startswith(".") or "/" in name or "\\" in name or "\0" in name:
+        raise OverlayEditError(f"{name!r} isn't an agent name")
+    return agent_dir / f"{name}.md"
 
 
 def _edited_frontmatter(fm: dict[str, Any], edit: ProposalOverlayEdit) -> dict[str, Any]:
@@ -52,13 +56,24 @@ def edited_text(edit: ProposalOverlayEdit, path: Path) -> str:
     original = path.read_text(encoding="utf-8")
     fm, body = parse_frontmatter(original)
     new_fm = _edited_frontmatter(dict(fm), edit)
-    result = f"---\n{serialize_yaml_subset(new_fm)}---\n\n{body.strip()}\n"
-    return keep_comments(original, result)
+    result = keep_comments(original, f"---\n{serialize_yaml_subset(new_fm)}---\n\n{body.strip()}\n")
+    # What's written must read back as exactly the edit, and as an agent.
+    fm_back, body_back = parse_frontmatter(result)
+    if fm_back != new_fm or body_back.strip() != body.strip():
+        raise OverlayEditError(f"the edited {edit.agent} doesn't read back as the edit")
+    try:
+        agent_from_frontmatter(edit.agent, fm_back, body_back)
+    except Exception as e:  # pylint: disable=broad-exception-caught  # ManifestError and kin
+        raise OverlayEditError(f"the edited {edit.agent} isn't a valid agent: {e}") from e
+    return result
 
 
 def diff(edit: ProposalOverlayEdit, agent_dir: Path) -> list[str]:
     """Unified diff for `edit`; a one-liner when the agent file isn't found."""
-    path = agent_path(edit, agent_dir)
+    try:
+        path = agent_path(edit, agent_dir)
+    except OverlayEditError as e:
+        return [f"can't edit {edit.agent}: {e}"]
     if not path.is_file():
         return [f"can't edit {edit.agent}: agent file not found"]
     try:
@@ -76,7 +91,8 @@ def summary(edit: ProposalOverlayEdit) -> str:
     if edit.apt:
         return f"+ apt: {', '.join(edit.apt)}"
     if edit.dockerfile:
-        return "+ dockerfile"
+        n = len(edit.dockerfile.splitlines())
+        return f"+ dockerfile ({n} line{'' if n == 1 else 's'}, replaces the overlay)"
     return "nothing"
 
 
