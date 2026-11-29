@@ -130,9 +130,11 @@ def _payload_hash(headers: dict[str, str], body: bytes) -> str:
     existing = headers.get("x-amz-content-sha256", "")
     if existing in ("UNSIGNED-PAYLOAD", "STREAMING-UNSIGNED-PAYLOAD-TRAILER"):
         return existing
-    if existing == "STREAMING-AWS4-HMAC-SHA256-PAYLOAD":
+    # Every other STREAMING-* form (HMAC or ECDSA, with or without a trailer)
+    # signs each chunk with the agent's key, which can't be re-signed here.
+    if existing.startswith("STREAMING-"):
         raise SigV4Error(
-            "aws-sigv4: chunk-signed payloads (STREAMING-AWS4-HMAC-SHA256-PAYLOAD) "
+            f"aws-sigv4: chunk-signed payloads ({existing}) "
             "are not supported at the egress gateway. Use UNSIGNED-PAYLOAD instead: "
             "set aws_request_checksum_calculation=when_required and "
             "aws_response_checksum_validation=when_required in your AWS config, "

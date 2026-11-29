@@ -153,6 +153,24 @@ class SignerEdges(unittest.TestCase):
         self.assertEqual(headers["authorization"], signed("sts"))
 
 
+class ChunkSigned(unittest.TestCase):
+    def test_every_chunk_signed_form_is_refused(self) -> None:
+        for value in ("STREAMING-AWS4-HMAC-SHA256-PAYLOAD",
+                      "STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER",
+                      "STREAMING-AWS4-ECDSA-P256-SHA256-PAYLOAD",
+                      "STREAMING-AWS4-ECDSA-P256-SHA256-PAYLOAD-TRAILER"):
+            headers = {"authorization": _client_auth(), "x-amz-date": AMZ_DATE,
+                       "x-amz-content-sha256": value}
+            with self.subTest(value=value), self.assertRaisesRegex(sigv4.SigV4Error, value):
+                sigv4.resign("PUT", HOST, "/k", "", headers, b"", REAL_AKID, REAL_SECRET, "")
+
+    def test_unsigned_chunks_with_a_trailer_pass(self) -> None:
+        headers = {"authorization": _client_auth(), "x-amz-date": AMZ_DATE,
+                   "x-amz-content-sha256": "STREAMING-UNSIGNED-PAYLOAD-TRAILER"}
+        sigv4.resign("PUT", HOST, "/k", "", headers, b"", REAL_AKID, REAL_SECRET, "")
+        self.assertEqual("STREAMING-UNSIGNED-PAYLOAD-TRAILER", headers["x-amz-content-sha256"])
+
+
 class ManifestAuth(unittest.TestCase):
     def parse(self, auth: dict[str, object]) -> tuple[str, str, str, bool, str]:
         return _parse_auth("bottle 'b' egress route sts.amazonaws.com", "b",
