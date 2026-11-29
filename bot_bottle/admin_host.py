@@ -9,7 +9,7 @@ age key pair in the bot-bottle root:
 
 The vault (`~/.bot-bottle/vault.age`) holds base secrets as an encrypted JSON
 dict. It is encrypted with ChaCha20Poly1305 using a key derived from the age
-private key via HKDF-SHA256. Only the admin host (which holds age_key) can
+private key with HMAC-SHA256. Only the admin host (which holds age_key) can
 read it.
 
 Encryption requires the `cryptography` package (the `remote` extra). The
@@ -27,6 +27,7 @@ import hmac
 import json
 import os
 import stat
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -53,7 +54,8 @@ def _age_pub_path(root: Path) -> Path:
 
 
 def _derive_vault_key(private_key_bytes: bytes) -> bytes:
-    """32-byte symmetric vault key derived from the age private key."""
+    """32-byte symmetric vault key derived from the age private key:
+    HMAC-SHA256 keyed with it (a PRF; the key is 32 uniformly random bytes)."""
     return hmac.new(private_key_bytes, _INFO, hashlib.sha256).digest()
 
 
@@ -69,15 +71,18 @@ def generate_age_key(root: Path) -> str:
     """Generate a new age key pair in `root`, returning the public key (hex).
     Raises VaultError if a key already exists."""
     private_path = _age_key_path(root)
-    if private_path.is_file():
-        raise VaultError(
-            f"age key already exists at {private_path}; "
-            "remove it manually to regenerate")
     private_bytes = os.urandom(32)
     public_bytes = _x25519_public(private_bytes)
     root.mkdir(parents=True, exist_ok=True)
-    private_path.write_text(private_bytes.hex(), encoding="utf-8")
-    private_path.chmod(stat.S_IRUSR | stat.S_IWUSR)  # 0600
+    try:  # created 0600, never readable by others, and never over an existing key
+        fd = os.open(private_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     stat.S_IRUSR | stat.S_IWUSR)
+    except FileExistsError:
+        raise VaultError(
+            f"age key already exists at {private_path}; "
+            "remove it manually to regenerate") from None
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(private_bytes.hex())
     pub_path = _age_pub_path(root)
     pub_path.write_text(public_bytes.hex(), encoding="utf-8")
     return public_bytes.hex()
@@ -101,62 +106,17 @@ def _read_private_key(root: Path) -> bytes:
 
 
 def _x25519_public(private_bytes: bytes) -> bytes:
-    """Derive the X25519 public key from a 32-byte private key scalar."""
-    # Use the cryptography library when available; fall back to a minimal
-    # Curve25519 scalar multiplication using Python's built-in bignum.
+    """The X25519 public key of a 32-byte private key."""
     try:
         from cryptography.hazmat.primitives.asymmetric.x25519 import (  # pylint: disable=import-outside-toplevel
             X25519PrivateKey,
         )
-        priv = X25519PrivateKey.from_private_bytes(private_bytes)
-        return priv.public_key().public_bytes_raw()
     except ImportError:
-        return _x25519_public_pure(private_bytes)
-
-
-def _x25519_public_pure(k: bytes) -> bytes:
-    """Pure-Python X25519 scalar base multiplication (rfc7748)."""
-    P = (1 << 255) - 19
-    A24 = 121665
-    u = 9  # base point
-
-    def clamp(k_int: int) -> int:
-        k_int &= ~7
-        k_int &= ~(128 << (8 * 31))
-        k_int |= 64 << (8 * 31)
-        return k_int
-
-    def mul(k_int: int, u_in: int) -> int:
-        x1, x2, z2, x3, z3 = u_in, 1, 0, u_in, 1
-        swap = 0
-        for t in range(254, -1, -1):
-            k_t = (k_int >> t) & 1
-            swap ^= k_t
-            if swap:
-                x2, x3 = x3, x2
-                z2, z3 = z3, z2
-            swap = k_t
-            A = (x2 + z2) % P
-            AA = A * A % P
-            B = (x2 - z2) % P
-            BB = B * B % P
-            E = (AA - BB) % P
-            C = (x3 + z3) % P
-            D = (x3 - z3) % P
-            DA = D * A % P
-            CB = C * B % P
-            x3 = pow(DA + CB, 2, P)
-            z3 = x1 * pow(DA - CB, 2, P) % P
-            x2 = AA * BB % P
-            z2 = E * (AA + A24 * E) % P
-        if swap:
-            x2, x3 = x3, x2
-            z2, z3 = z3, z2
-        return x2 * pow(z2, P - 2, P) % P
-
-    k_int = clamp(int.from_bytes(k, "little"))
-    result = mul(k_int, u)
-    return result.to_bytes(32, "little")
+        raise VaultError(
+            "the 'cryptography' package is required for vault operations; "
+            "install it with: pip install bot-bottle[remote]") from None
+    priv = X25519PrivateKey.from_private_bytes(private_bytes)
+    return priv.public_key().public_bytes_raw()
 
 
 # --- vault -------------------------------------------------------------------
@@ -218,8 +178,19 @@ def _write_vault_data(root: Path, data: dict[str, Any]) -> None:
     vault_key = _derive_vault_key(private)
     path = _vault_path(root)
     plain = json.dumps(data, separators=(",", ":")).encode("utf-8")
-    path.write_bytes(_encrypt_vault(vault_key, plain))
-    path.chmod(stat.S_IRUSR | stat.S_IWUSR)  # 0600
+    sealed = _encrypt_vault(vault_key, plain)
+    # A new file, renamed over the old: a crash mid-write leaves the old vault
+    # whole rather than none. mkstemp creates it 0600.
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".vault-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(sealed)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 # --- public vault API --------------------------------------------------------

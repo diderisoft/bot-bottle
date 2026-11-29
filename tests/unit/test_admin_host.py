@@ -12,6 +12,17 @@ from tests.unit._tmp_case import TmpCase
 # ---------------------------------------------------------------------------
 
 
+def _requires_cryptography() -> bool:
+    try:
+        import cryptography  # noqa: F401  # pyright: ignore[reportUnusedImport]
+        return False
+    except ImportError:
+        return True
+
+
+skip_no_crypto = unittest.skipIf(_requires_cryptography(), "cryptography package not installed")
+
+
 def _make_root(tmp_path: Path) -> Path:
     return tmp_path / "bb"
 
@@ -41,6 +52,7 @@ class TestIsAdminHost(TmpCase):
 # ---------------------------------------------------------------------------
 
 
+@skip_no_crypto
 class TestGenerateAgeKey(TmpCase):
     def test_generates_key_files(self) -> None:
         tmp_path = self.tmp_path
@@ -80,21 +92,23 @@ class TestGenerateAgeKey(TmpCase):
         from bot_bottle.admin_host import age_public_key
         assert age_public_key(_make_root(tmp_path)) == ""
 
-    def test_x25519_pure_produces_32_bytes(self) -> None:
-        from bot_bottle.admin_host import _x25519_public_pure
-        import os
-        priv = os.urandom(32)
-        pub = _x25519_public_pure(priv)
-        assert len(pub) == 32
+    def test_x25519_rfc7748_vector(self) -> None:
+        # RFC 7748 6.1: Alice's private key and public key.
+        from bot_bottle.admin_host import _x25519_public  # pyright: ignore[reportPrivateUsage]
+        priv = bytes.fromhex(
+            "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+        self.assertEqual(
+            "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+            _x25519_public(priv).hex())
 
-    def test_x25519_base_point(self) -> None:
-        # RFC 7748 §6.1 — base point (u=9) with scalar 1 gives 9.
-        from bot_bottle.admin_host import _x25519_public_pure
-        # scalar = 1, clamped: low 3 bits cleared, bit 254 set → clamp(1) != 1
-        # We just verify determinism and correct output length.
-        priv = bytes([1] + [0] * 31)
-        pub = _x25519_public_pure(priv)
-        assert len(pub) == 32
+    def test_private_key_is_never_overwritten(self) -> None:
+        from bot_bottle.admin_host import VaultError, generate_age_key
+        root = _make_root(self.tmp_path)
+        root.mkdir()
+        (root / "age_key").write_text("existing", encoding="utf-8")
+        with self.assertRaisesRegex(VaultError, "already exists"):
+            generate_age_key(root)
+        self.assertEqual("existing", (root / "age_key").read_text(encoding="utf-8"))
 
 
 # ---------------------------------------------------------------------------
@@ -122,17 +136,6 @@ class TestVaultKey(TmpCase):
 # ---------------------------------------------------------------------------
 
 
-def _requires_cryptography() -> bool:
-    try:
-        import cryptography  # noqa: F401  # pyright: ignore[reportUnusedImport]
-        return False
-    except ImportError:
-        return True
-
-
-skip_no_crypto = unittest.skipIf(_requires_cryptography(), "cryptography package not installed")
-
-
 @skip_no_crypto
 class TestVaultOps(TmpCase):
     def _root(self, tmp_path: Path) -> Path:
@@ -140,6 +143,27 @@ class TestVaultOps(TmpCase):
         root = _make_root(tmp_path)
         generate_age_key(root)
         return root
+
+    def test_a_failed_write_leaves_the_old_vault(self) -> None:
+        from unittest import mock
+        from bot_bottle.admin_host import vault_add, vault_get
+        root = self._root(self.tmp_path)
+        vault_add("tok", "kept", root)
+        before = (root / "vault.age").read_bytes()
+        with mock.patch("os.replace", side_effect=OSError("disk full")), \
+                self.assertRaises(OSError):
+            vault_add("other", "lost", root)
+        self.assertEqual(before, (root / "vault.age").read_bytes())
+        self.assertEqual("kept", vault_get("tok", root))
+        self.assertEqual(["age_key", "age_key.pub", "vault.age"],
+                         sorted(p.name for p in root.iterdir()))  # no temp file left
+
+    def test_vault_is_0600(self) -> None:
+        import stat as _stat
+        from bot_bottle.admin_host import vault_add
+        root = self._root(self.tmp_path)
+        vault_add("tok", "v", root)
+        self.assertEqual(0o600, _stat.S_IMODE((root / "vault.age").stat().st_mode))
 
     def test_add_and_list(self) -> None:
         tmp_path = self.tmp_path
