@@ -343,14 +343,6 @@ def policy_report(policy: MinterPolicy | None = None,
     return out
 
 
-# ---------------------------------------------------------------------------
-# Type annotation import helper
-# ---------------------------------------------------------------------------
-
-if False:  # pragma: no cover
-    from .credentials import MintedCredential
-
-
 __all__ = [
     "MinterError",
     "MinterNotAuthorized",
