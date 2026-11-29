@@ -14,6 +14,9 @@ _FILENAME_RX = re.compile(r"^[a-z][a-z0-9-]*$")
 # A copy of a built-in names the release it came from (PRD 0131,
 # `account_version.py`): accepted in bottles and agents, and ignored at launch.
 COPIED_FROM_KEY = "copied_from"
+# A project's bottles are named `./<name>`; a bare name is a host or built-in
+# bottle, so the two never shadow each other (PRD 0103).
+PROJECT_PREFIX = "./"
 BOTTLE_KEYS = frozenset(
     {
         # `git-gate` is the old spelling, refused with the new one.
