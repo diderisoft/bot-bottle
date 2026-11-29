@@ -15,7 +15,6 @@ Tests:
 from __future__ import annotations
 
 import unittest
-from unittest.mock import MagicMock
 
 from bot_bottle.gateway.egress.schema import load_config, route_to_yaml_dict
 from bot_bottle.gateway.egress.types import ANY_REQUEST, Config, Route
