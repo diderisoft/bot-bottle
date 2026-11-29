@@ -159,6 +159,11 @@ def mint_cred_block(
             minted_ssh_keys[label] = dict(minted.values)
 
         if cred.agent_can_read:
+            if not minted.readable:
+                raise ValueError(
+                    f"credential {label!r}: agent_can_read is set, but its issuer doesn't "
+                    "let the agent read it (the admin host's minter policy says "
+                    "agent_can_read: false)")
             readable[label] = dict(minted.values)
             log.warn(
                 f"credential {label!r}: agent_can_read is set; "

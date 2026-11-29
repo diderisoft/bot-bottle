@@ -77,6 +77,9 @@ class MintedCredential:
     # Opaque provider-specific data for `retire()` (e.g. a key_id to revoke).
     # Never forwarded to the agent or logged.
     retire_data: Mapping[str, str] = field(default_factory=dict)
+    # Whether its issuer lets the agent read it: false refuses a bottle's
+    # `agent_can_read` (the minter's policy says, PRD 0135).
+    readable: bool = True
 
     def __repr__(self) -> str:
         return (f"MintedCredential(kind={self.kind!r}, "
@@ -678,6 +681,17 @@ class _AssumeRoleProvider(CredentialProvider):
         )
 
 
+def _this_host() -> str:
+    """This host's iroh node id, which a minter's `allow_hosts` names; "" when
+    it has none (no remote extra), so only `*` lets it in."""
+    # pylint: disable=import-outside-toplevel
+    from .control.hostctl.pairing import RemoteError, node_id
+    try:
+        return node_id()
+    except (RemoteError, OSError):
+        return ""
+
+
 class _VaultProvider(CredentialProvider):
     """Issues a token stored in the admin host's encrypted vault via the minter.
 
@@ -699,7 +713,6 @@ class _VaultProvider(CredentialProvider):
              *, minted_creds: Mapping[str, MintedCredential] | None = None,
              ) -> MintedCredential:
         vault_label = str(settings.get("label", label))
-        requesting_host = str(settings.get("host", ""))
         # pylint: disable=import-outside-toplevel
         from .admin_host import is_admin_host
         from .minter import MinterError, issue_credential
@@ -708,7 +721,9 @@ class _VaultProvider(CredentialProvider):
                 f"credential {label!r}: source 'vault' requires the minter service on "
                 f"the admin host; this host is not the admin host")
         try:
-            return issue_credential(vault_label, requesting_host or bottle_id)
+            # The bottle is on this host, so this host is who asks: its node
+            # id, never a name the manifest gives.
+            return issue_credential(vault_label, _this_host())
         except MinterError as exc:
             raise ValueError(f"credential {label!r}: minter: {exc}") from exc
 

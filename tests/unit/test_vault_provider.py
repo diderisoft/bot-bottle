@@ -119,7 +119,28 @@ class TestManifestVaultSource(TmpCase):
         assert "vault" in _SOURCE_SETTINGS
         allowed = _SOURCE_SETTINGS["vault"]
         assert "label" in allowed
-        assert "host" in allowed
+        # The host asking is this one, never a name the manifest gives.
+        assert "host" not in allowed
+
+    def test_mint_asks_as_this_hosts_node_id(self) -> None:
+        from bot_bottle.credentials import _VaultProvider, MintedCredential, KIND_TOKEN
+        from bot_bottle.secret_source import MappingSecrets
+        self.patch("bot_bottle.admin_host.is_admin_host", return_value=True)
+        self.patch("bot_bottle.control.hostctl.pairing.node_id", return_value="node-abc")
+        asked: list[str] = []
+        def fake_issue(label: str, host: str, root: Path | None = None) -> MintedCredential:
+            asked.append(host)
+            return MintedCredential(KIND_TOKEN, {"token": "v"}, None, "minter:x")
+        self.patch("bot_bottle.minter.issue_credential", fake_issue)
+        _VaultProvider().mint("tok", "bottle-id", {"label": "tok"}, MappingSecrets({}))
+        assert asked == ["node-abc"]
+
+    def test_a_host_without_a_node_id_asks_as_no_one(self) -> None:
+        from bot_bottle.control.hostctl.pairing import RemoteError
+        from bot_bottle.credentials import _this_host  # pyright: ignore[reportPrivateUsage]
+        self.patch("bot_bottle.control.hostctl.pairing.node_id",
+                   side_effect=RemoteError("no iroh"))
+        assert _this_host() == ""
 
     def test_vault_known_to_registry(self) -> None:
         from bot_bottle.credentials import default_registry
