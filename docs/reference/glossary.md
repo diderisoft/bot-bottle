@@ -2,6 +2,12 @@
 
 Prefer these names in docs, comments and UI.
 
+## Admin Host
+
+The one host that holds the age key (`bot-bottle vault init`). It keeps the
+Vault and runs the Minter, and tells the console it's the admin host on every
+connection ([credentials.md](credentials.md#admin-host)).
+
 ## Agent / Agent Definition
 
 A Markdown file with YAML frontmatter that declares the model harness's
@@ -84,6 +90,22 @@ The web UI, in a browser or on a phone, that a host pairs with
 approval cards. The host controller dials out to it over iroh and accepts no inbound
 connections ([host-controller.md](host-controller.md#remote-access)).
 
+## Credential
+
+An entry in a bottle's `credentials:` block: a label, a Credential Source and
+a kind (`token`, `aws` or `ssh-key`). The host controller mints it at launch,
+renews it before it expires and retires it at teardown. Env entries, routes
+and git-gate repos use it as an `@label` Reference
+([credentials.md](credentials.md)).
+
+## Credential Source
+
+How a Credential is made, set by its `source:`: `secret`, `prompt`,
+`host_login`, `file`, `gitea_deploy_key`, `profile`, `assume_role` or `vault`.
+A file under `~/.bot-bottle/contrib/` can add one. Some are host only, since
+they spend something personal to the host
+([credentials.md](credentials.md#sources)).
+
 ## Environment
 
 One independent install on a host, picked by `BOT_BOTTLE_ENV`: `live` (the
@@ -117,6 +139,19 @@ the CLI, the orchestrator and the console. It owns launch, teardown,
 sessions, attach and the audit journal. It adds no privilege and is not a
 security boundary ([host-controller.md](host-controller.md)).
 
+## `@label` Reference
+
+A manifest value `"@label"` that names a Credential in the same bottle. In
+`env:` the agent holds the string `@label` as a placeholder, and the gateway
+or git-gate uses the real value. `@@` starts a literal `@`
+([credentials.md](credentials.md#label-references)).
+
+## Minter
+
+The service on the Admin Host that issues Vault and secrets-file values to
+`source: vault` credentials, under the policy in `~/.bot-bottle/minter.yml`
+([credentials.md](credentials.md#the-minter)).
+
 ## Orchestrator
 
 The per-host control-plane service. It holds the bottle registry, encrypted
@@ -124,6 +159,12 @@ egress tokens, the supervise queue and the signing key. It is the only
 opener of its database, `registry.db`. With
 the gateway it forms the **infra pair**
 ([architecture.md](architecture.md#components)).
+
+## Readable Credential
+
+A Credential with `agent_can_read: true`. The agent can fetch its real value
+with `bb-credential`, through the gateway, which serves a bottle only its own
+([credentials.md](credentials.md#readable-credentials)).
 
 ## Sealed Bottle
 
@@ -148,3 +189,9 @@ Nothing changes until you approve ([gateway.md](gateway.md#supervise)).
 The host controller's terminal for a running bottled agent, which
 `bot-bottle attach` joins and the console relays. It is `open` while the
 harness runs and `exited` after.
+
+## Vault
+
+The Admin Host's encrypted store of secrets, `~/.bot-bottle/vault.age`,
+managed with `bot-bottle vault`. Only the Minter reads it, for bottles on that
+host ([credentials.md](credentials.md#admin-host)).

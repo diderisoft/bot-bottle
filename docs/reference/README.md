@@ -10,6 +10,7 @@ How the system works now.
 | [gateway.md](gateway.md) | egress proxy, DLP, supervise, firehose, CA |
 | [git-gate.md](git-gate.md) | the git push and fetch gate, forges, commit trailers |
 | [secrets.md](secrets.md) | the secrets file, how bottles name secrets, who holds each value |
+| [credentials.md](credentials.md) | the `credentials:` block, `@label` references, renewal, readable credentials, the admin host's vault and minter |
 | [projects.md](projects.md) | a project's bottles and agents, when they need trust, and what trust records |
 | [backends.md](backends.md) | macos-container, firecracker, docker and their isolation |
 | [install.md](install.md) | the installer, host requirements per backend, uninstall |
