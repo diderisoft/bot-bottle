@@ -62,6 +62,7 @@ git's default `http.proxyAuthMethod=anyauth` is such a client.
    on inspected routes. Fetch is blocked unless the route sets `git.fetch`.
 6. **Route policy.** Requests the allowlist doesn't permit get a 403. Agent
    credentials and cookies are stripped, then the route's `auth` is injected.
+   An `aws-sigv4` route [re-signs the request](#aws-sigv4-re-signing) instead.
 7. **First contact.** The first request from a bottle to a host is written to
    the audit journal.
 
@@ -167,6 +168,8 @@ one that goes out.
 | `token_env` | `auth.value` (`secret:NAME` or `secret:${VAR}`) |
 | `auth_header`, optional | `auth.name`, with `type: header` |
 
+An `aws-sigv4` route injects no header. It re-signs the request, below.
+
 - With no `auth_header`, the token is sent as `Authorization: <scheme> <token>`.
 - A `type: header` route puts the raw token in the header its `name` gives.
 - `Host`, `Cookie`, `Proxy-Authorization` and the framing headers can't be
@@ -182,6 +185,83 @@ The agent gets `ANTHROPIC_API_KEY=egress-placeholder`, hidden from the launch
 summary. Its `~/.claude.json` pre-approves that placeholder.
 
 Where these tokens are stored and who holds each one: see [secrets.md](secrets.md).
+
+#### AWS SigV4 re-signing
+
+An `aws-sigv4` route lets the agent's stock AWS tooling reach AWS while the
+real key stays in the gateway (PRD 0096).
+
+```yaml
+credentials:
+  aws-dev: {source: profile, profile: dev}   # kind aws
+egress:
+  routes:
+    - host: s3.us-east-1.amazonaws.com
+      methods: [GET, PUT]
+      auth: {type: aws-sigv4, keys: "@aws-dev"}
+```
+
+The credential must be of kind `aws`. Its sources, including `assume_role`,
+are in [credentials.md](credentials.md).
+
+The agent signs every request itself, with a placeholder key:
+
+| Env | Agent gets | Gateway gets |
+|---|---|---|
+| `AWS_ACCESS_KEY_ID` | a placeholder, `AKIABB` plus 16 random characters | |
+| `AWS_SECRET_ACCESS_KEY` | 32 random hex characters, never valid at AWS | |
+| `BB_SIGV4_PLACEHOLDER_AKID` | | the same placeholder |
+| `EGRESS_TOKEN_<N>_AKID`, `_SECRET`, `_SESSION` | | the real key, secret and session token |
+
+- Every `aws-sigv4` route in a bottle shares one placeholder.
+- Each route re-signs with its own credential's slots.
+- A credential without a session token leaves `_SESSION` empty.
+
+On each request to the route, the gateway:
+
+1. Runs outbound DLP and strips agent credentials, as on any route.
+   `X-Amz-Security-Token` is among them.
+2. Checks the `Authorization` header's AKID is the bottle's placeholder.
+3. Re-signs with the real key, after DLP, so the signature covers the
+   request as it goes out. It sets the real session token in
+   `X-Amz-Security-Token`, or leaves none.
+4. Replaces the real session token with `[redacted]` in the response's
+   headers and body. This runs before inbound DLP and logging.
+
+An AWS error body can echo the canonical request, which is why step 4
+exists. The agent's own signature is never checked. It is discarded.
+
+**What the signature covers.**
+
+- Date, region and service come from the scope of the agent's
+  `Authorization` header. `x-amz-date` is reused as sent.
+- The host is the route's, the one mitmproxy connects to. So the agent
+  can pick the region or service but not the host.
+- Every header left after stripping is signed, not just the agent's
+  `SignedHeaders`.
+- The body hash is of the bytes as sent, still compressed if they are.
+  An `x-amz-content-sha256` header is rewritten to it.
+- `UNSIGNED-PAYLOAD` and `STREAMING-UNSIGNED-PAYLOAD-TRAILER` are kept as
+  the payload hash.
+- S3 services (`s3`, `s3-object-lambda`, `s3express`, `s3-outposts`) sign
+  the path encoded once. Every other service encodes it twice, per the
+  SigV4 spec.
+
+**Refused.** Each of these is a 403 with block code `secret` ("secret in
+request"):
+
+| Request | Why |
+|---|---|
+| a presigned URL, `X-Amz-Algorithm` in the query | only header signing is re-signed |
+| `x-amz-content-sha256: STREAMING-AWS4-HMAC-SHA256-PAYLOAD` | chunk signatures can't be re-signed. The message says to use `UNSIGNED-PAYLOAD` (`aws_request_checksum_calculation=when_required`). |
+| no `Authorization` header | nothing to re-sign |
+| an `Authorization` header that isn't `AWS4-HMAC-SHA256 Credential=…` | not SigV4 |
+| an AKID other than the placeholder | not signed with the bottle's placeholder |
+| no `x-amz-date`, or one not 16 characters on the scope's date | AWS refuses a signed time that isn't sent |
+
+A route whose real AKID slot is unset at the gateway is a 403 with code
+`config`. The signer is `gateway/egress/sigv4.py`, called from
+`gateway/egress/addon_sigv4.py`.
 
 ### Cookies
 
@@ -287,6 +367,10 @@ On the host, each microVM's console log is written through
 `gateway/egress/schema.py` parses the policy blob the orchestrator stores.
 `control/registration.py` renders that blob from the bottle's `egress.routes`.
 The manifest fields are in [manifest.md](manifest.md#egress-routes).
+
+An `aws-sigv4` route's blob has `auth_scheme: aws-sigv4` and no
+`auth_header`. Its `token_env` names the real AKID's slot. `aws_secret_env`,
+`aws_session_env` and `aws_placeholder_env` name the other three.
 
 ## Supervise
 

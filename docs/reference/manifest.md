@@ -66,6 +66,8 @@ API. The agent's provider adds its own model route.
 ````
 
 Where `env` entries and `auth.value` find their values: see [secrets.md](secrets.md).
+A value written `"@label"` names an entry in the bottle's `credentials:`
+block instead ([Credentials](#credentials)).
 
 The grant `github.com/acme/app:write` is read-only without `:write`. It needs
 this host to have connected the forge ([Forges](#forges)).
@@ -99,6 +101,39 @@ The whole `git_gate` block, including forges and one-line repo grants, is in
 | `preserve_container` | [backends.md](backends.md#keeping-the-guest) |
 | `nested_containers` | [backends.md](backends.md#containers-inside-a-bottle) |
 | `resources` (memory and vCPUs) | [backends.md](backends.md#memory-and-vcpus) |
+| `credentials` | [Credentials](#credentials), below |
+| `audit.delivery` (`best_effort` or `required`), `audit.firehose` (`full` or `metadata`) | [host-controller.md](host-controller.md#audit), [gateway.md](gateway.md#request-firehose) |
+| `supervise` | `false` runs no [supervise](gateway.md#supervise) server for the bottle. Default `true`. |
+
+### Credentials
+
+`credentials:` declares the bottle's credentials by label. Other fields
+point at one with `"@label"`.
+
+```yaml
+credentials:
+  aws-dev: {source: profile, profile: dev}
+egress:
+  routes:
+    - host: sts.amazonaws.com
+      methods: [POST]
+      auth: {type: aws-sigv4, keys: "@aws-dev"}
+```
+
+Quote the reference: `@` can't start a plain YAML value.
+
+| Where | Takes kind |
+|---|---|
+| `env` | `token` |
+| `auth.value` (`bearer`, `token`, `header`) | `token` |
+| `auth.keys` (`aws-sigv4`) | `aws` |
+| a repo's `key` | `ssh-key` |
+
+- A label is kebab-case. Every `@label` must name a declared credential.
+- An `env` credential must also be used by a route or a repo key. Otherwise
+  the placeholder the agent holds is never swapped.
+
+Sources, kinds and `agent_can_read` are in [credentials.md](credentials.md).
 
 ### Composing bottles
 
@@ -140,6 +175,7 @@ The later bottle wins:
 | Field | How it combines |
 |---|---|
 | `env` | per variable |
+| `credentials` | per label |
 | `resources` | per key (`memory`, `cpus`) |
 | `git_gate.repos` | per repo name, field by field. `repos: {}` clears them |
 | `git_gate.trailers`, `git_gate.protect_default_branch` | the later bottle's, when it sets one |
@@ -328,6 +364,9 @@ egress:
         - paths: [/v1/]        # prefix; or {exact: /x} or {regex: ...}
           methods: [POST]
       auth: {type: bearer, value: secret:EXAMPLE_API_TOKEN}
+    - host: s3.us-east-1.amazonaws.com
+      methods: [GET, PUT]
+      auth: {type: aws-sigv4, keys: "@aws-dev"}   # an aws credential
     - host: cdn.example.com
       passthrough: true        # no inspection at all; takes no other keys
 ```
@@ -342,7 +381,7 @@ egress:
 | `allow[].paths` | no | Array of paths. A bare string is a path prefix; `{exact: /x}` and `{regex: ...}` match exactly or by regex. |
 | `allow[].methods` | no | Array of HTTP method strings. Defaults to the route's `methods`. |
 | `allow[].headers` | no | Array of `{name, value, type}`. `type` is `exact` (default) or `regex`. |
-| `auth` | no | `{type, value}`, injected by the proxy. The agent never sees the value. `type: bearer` sends `Authorization: Bearer <value>`, `type: token` sends `Authorization: token <value>`, and `type: header` with `name: X-Api-Key` sends `X-Api-Key: <value>` (a valid, unreserved header name). `value` is `secret:NAME` or `secret:${VAR}` ([secrets.md](secrets.md)). Provider auth routes (e.g. Claude's `api.anthropic.com`) are injected automatically from the agent's `agent_provider`. A bottle route for such a host fails the launch. |
+| `auth` | no | `{type, value}`, injected by the proxy. The agent never sees the value. `type: bearer` sends `Authorization: Bearer <value>`, `type: token` sends `Authorization: token <value>`, and `type: header` with `name: X-Api-Key` sends `X-Api-Key: <value>` (a valid, unreserved header name). `value` is `secret:NAME`, `secret:${VAR}` ([secrets.md](secrets.md)) or `"@label"`, a `token` [credential](#credentials). `{type: aws-sigv4, keys: "@label"}` takes an `aws` credential and no `value`: the agent signs with a placeholder key and the proxy re-signs ([gateway.md](gateway.md#aws-sigv4-re-signing)). Provider auth routes (e.g. Claude's `api.anthropic.com`) are injected automatically from the agent's `agent_provider`. A bottle route for such a host fails the launch. |
 | `dlp` | no | `false` turns off the content detectors. Otherwise `{outbound, inbound, on_match}`. A listed side runs exactly the detectors named; an omitted side keeps the defaults. `outbound` (`token_patterns`, `known_secrets`, `entropy`) defaults to `token_patterns` and `known_secrets` (`entropy` runs only when listed). `inbound` (`naive_injection_detection`) runs none unless listed. The canary and CRLF checks run on every inspected route regardless. |
 | `dlp.on_match` | no | What to do when an outbound token is detected: `supervise` (default for manifest routes, held for operator approval), `redact` (scrub the value and forward), or `block` (hard 403). Agent-provider routes (e.g. `api.anthropic.com`) default to `redact`. |
 | `preserve_auth` | no | `true` forwards the client's own `Authorization` header instead of stripping it (registries whose token dance fetches per-scope tokens). |
