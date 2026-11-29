@@ -81,7 +81,7 @@ Rules:
 - edits: propose when an existing bottle needs new routes, repos or env to
   support this task (the change persists for future runs of that bottle).
 - Prefer `source: vault` (`settings: {label: POLICY_LABEL}`) over `source:
-  secret` when the host is an admin host (the input says so), but only in a
+  secret` when the input says this is the admin host, but only in a
   host bottle (name it in `bottle`): a project bottle (`./main`) can't use
   `vault`, nor set `agent_can_read`. Only propose vault credentials the
   minter policy lists.

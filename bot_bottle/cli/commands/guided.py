@@ -259,7 +259,7 @@ def guided_start(args: argparse.Namespace, manifest: "ManifestIndex", settings: 
     proposal = suggest_with_spinner(task, cwd, settings)
     dirs = bottle_dirs(cwd, bot_bottle_root())
     saved_as = ""
-    if proposal.edits:
+    if proposal.edits or proposal.overlay_edits or proposal.credential_edits:
         sys.stderr.write(f"bot-bottle: {skipped_edits(proposal)}\n")
         proposal = without_edits(proposal, dirs)
     if auto and proposal.blocked:
@@ -281,19 +281,22 @@ def guided_start(args: argparse.Namespace, manifest: "ManifestIndex", settings: 
 
 
 def skipped_edits(proposal: "Proposal") -> str:
-    """What's said when a proposal's edits to other bottles are skipped
-    (only the guided view asks about each)."""
-    names = ", ".join(e.bottle for e in proposal.edits)
-    return (f"skipped the suggested edit{'s' if len(proposal.edits) > 1 else ''} to {names}; "
+    """What's said when a proposal's edits are skipped: to other bottles,
+    agents' overlays and credentials (only the guided view asks about each)."""
+    names = ([e.bottle for e in proposal.edits]
+             + [f"{e.agent}'s image" for e in proposal.overlay_edits]
+             + [f"credential {e.label}" for e in proposal.credential_edits])
+    return (f"skipped the suggested edit{'s' if len(names) > 1 else ''} to {', '.join(names)}; "
             f"`bot-bottle start` on a terminal reviews them")
 
 
 def without_edits(proposal: "Proposal", dirs: list[tuple[Path, bool]]) -> "Proposal":
-    """`proposal` without its edits, validated again (its stack may have
-    named a bottle one of them made)."""
+    """`proposal` without its edits (to bottles, agents and credentials),
+    validated again (its stack may have named a bottle one of them made)."""
     # pylint: disable-next=import-outside-toplevel
     from ...suggest.validate import validate_proposal
-    again = validate_proposal(dataclasses.replace(proposal, edits=[]), dirs)[0]
+    again = validate_proposal(dataclasses.replace(proposal, edits=[], overlay_edits=[],
+                                                  credential_edits=[]), dirs)[0]
     again.source = proposal.source
     return again
 
