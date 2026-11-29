@@ -28,10 +28,10 @@ An empty task skips the architect and runs the agent in `basic`.
 | `Enter` | runs it |
 | `s` | saves it as a named bottle, then runs it |
 | `e` | edits it as YAML in `$VISUAL` or `$EDITOR` |
-| `d` | shows the details: each bottle it builds on, and why it adds each thing |
+| `d` | shows the details: each bottle it builds on, and why it adds each thing. The first pending edit's diff comes first. |
 | `r` | replies: asks the architect again, with your reply and what you did |
 | `c` | connects a forge its repos are on that this host hasn't connected |
-| `a` / `x` | accepts or skips a proposed edit to another bottle |
+| `a` / `x` | accepts or skips the first pending edit: to an agent, a credential, or another bottle |
 | `q` | cancels |
 
 A proposal that can't run on this host offers only edit, reply and cancel.
@@ -46,9 +46,9 @@ A proposal that adds anything runs as the run's own bottle, `suggested`
 - It's never added to your bottles.
 - `s` or `--write NAME` saves it like any host bottle, as a new version.
 
-Edits to other bottles are written only once you accept each one. An accepted
-edit to a project bottle is written in the repo, for you to commit, and
-trusted on this host.
+Edits are written only once you accept each one. An accepted edit to a
+project bottle is written in the repo, for you to commit, and trusted on this
+host. An accepted edit to a host bottle or agent is recorded as a new version.
 
 ### `--auto`
 
@@ -58,7 +58,9 @@ comes to you as an approval at runtime. `BOT_BOTTLE_START_AUTO=1` makes it the
 default, and `--no-auto` asks again for one run.
 
 Without a terminal nothing prompts, so `--auto` is the only way to use a
-proposal there. A proposal's edits to other bottles are then skipped.
+proposal there. A proposal's edits are then skipped. Edits to other bottles
+are skipped with a line saying so. Agent and credential edits are dropped
+without one.
 
 ## Where it runs
 
@@ -150,8 +152,46 @@ bot-bottle prefers them in this order:
 | `new-extending` | a new bottle that extends existing ones |
 | `new` | a new bottle |
 
-It can also propose edits to other bottles, such as adding the project's repo
-to `./main`, so later runs have it too.
+It can also propose edits that outlast the run:
+
+| Edit | Changes | Example |
+|---|---|---|
+| `edits` | another bottle's routes, repos or env | add the project's repo to `./main` |
+| `overlay_edits` | a host agent's image overlay | add `flyctl` to `claude` for a Fly deploy |
+| `credential_edits` | a bottle's [`credentials:` block](credentials.md) | persist `fly-token` from the secret `FLY_API_TOKEN` |
+
+The review offers them one at a time, agent edits first, then credential
+edits, then bottle edits. Only the terminal review offers agent and
+credential edits. The console's launch page offers bottle edits only.
+
+### Agent edits
+
+```json
+{"agent": "claude", "apt": ["flyctl"], "why": "deploys to Fly"}
+```
+
+An agent edit adds apt packages to a host agent's
+`agent_provider.overlay.apt`, or sets `overlay.dockerfile`. Packages already
+listed aren't added twice. A `dockerfile` replaces the whole overlay,
+`apt` included. The prompt tells the architect only `claude`, `codex` and
+`pi` support an overlay.
+
+### Credential edits
+
+```json
+{"label": "fly-token", "source": "secret",
+ "settings": {"secret": "FLY_API_TOKEN"}, "bottle": "./main", "why": "..."}
+```
+
+A credential edit adds one entry to a bottle's `credentials:` block, under
+its `label`. With no `bottle` it goes to the project bottle, `./main`. An
+existing entry with that label is kept as it is. The bottle still needs an env
+var or egress auth that names `@label` before the agent gets anything.
+
+The prompt asks for `source: vault` over `source: secret` on an admin host,
+in a host bottle, for labels the minter policy lists (see
+[credentials](credentials.md)). The architect's input doesn't yet say whether
+the host is an admin host, or what the minter policy lists.
 
 ### Constraints
 
@@ -175,8 +215,11 @@ than failing the whole proposal.
 - **Only secrets this host has.** A proposal that needs a secret this host
   lacks drops that part. When it can't do without it, it's marked
   **can't run**, and neither the review nor `--auto` runs it.
-- **Edits are checked before they're offered.** An edit never touches a
-  built-in bottle or an agent, and must load as if accepted.
+- **Bottle edits are checked before they're offered.** A bottle edit never
+  touches a built-in bottle or an agent, and must load as if accepted.
+- **Agent and credential edits are checked in their diff and on accept.**
+  One that fails shows why under `d`, and `a` refuses it. See
+  [Checks on agent and credential edits](#checks-on-agent-and-credential-edits).
 
 ## When the architect can't answer
 
@@ -191,3 +234,28 @@ that fits:
 2. `basic`, plus write access to the project's `origin`, when this host
    connected its forge
 3. `basic`
+
+## Checks on agent and credential edits
+
+An agent or credential edit is written only when every check passes. A failed
+check leaves the file untouched and shows why on the review.
+
+| Edit | Check |
+|---|---|
+| agent | the name is a plain file name: no `/`, `\`, leading `.` or NUL, so it can't reach outside `~/.bot-bottle/agents/` |
+| agent | the agent file exists there |
+| agent | it adds at least one apt package or a dockerfile |
+| agent | each package is a Debian package name, optionally with `:arch` and `=version` |
+| agent | the edited file reads back as exactly the edit, and loads as an agent |
+| credential | the label is lowercase letters, digits and hyphens, starting with a letter |
+| credential | the source is set, and `settings` doesn't set `source` or `agent_can_read` |
+| credential | a named bottle exists and isn't built in. `./main` is made when missing |
+| credential | the entry loads as the manifest loader would load it in that bottle |
+
+The last check applies the manifest's rules for project bottles. A project
+bottle can't use a host-only source such as `vault`, and can't set
+`agent_can_read`.
+
+`settings` can't set `source` or `agent_can_read` because the review's summary
+shows those from the edit's own fields. A setting could otherwise show a
+`secret` that is really an agent-readable `file`.

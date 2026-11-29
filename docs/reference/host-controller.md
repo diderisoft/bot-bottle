@@ -820,8 +820,8 @@ The console is the first of:
 
 ### What the console can reach
 
-The console can list local agents, launch one by name, stop one, and view
-or type into sessions. A launch takes an optional prompt, bottle names,
+The console can list local agents (`list_local` -> `local_definitions`,
+names only), launch one by name, stop one, and view or type into sessions. A launch takes an optional prompt, bottle names,
 label and library commit (`library_commit`, see
 [Launching at a library commit](#launching-at-a-library-commit)).
 
@@ -1047,13 +1047,20 @@ ever being a single challenge. Each host keeps its own sign count.
 The console and the host controller exchange these messages over the link.
 An arrow shows a request and its reply.
 
+The contract lists the console's requests (`CONSOLE_MESSAGES`), the card
+answers (`CARD_ANSWERS`) and some of the host's pushes (`HOST_PUSH_MESSAGES`).
+The console ignores a push type it doesn't know.
+
 | Message | Section |
 |---|---|
+| `hello`, `ping` -> `pong`, `unsupported` | [Remote access](#remote-access) |
+| `list_local` -> `local_definitions`, `launch`, `resume`, `stop` -> `agent_started` or `agent_errored`, `agents_running`, `agent_present` | [What the console can reach](#what-the-console-can-reach), [Console agents and terminal sessions](#console-agents-and-terminal-sessions) |
+| `upgrade_challenge`, `upgrade`, `upgrade_status` | [Upgrading from the console](#upgrading-from-the-console) |
 | `host_stats` | [Host stats](#host-stats) |
 | `metrics_watch` -> `bottle_metrics` | [Live metrics](#live-metrics) |
 | `agent_working` | [Working indicator](#working-indicator) |
 | `blocked` | [Blocks](#blocks) |
-| `resize` | [Terminal relay](#terminal-relay) |
+| `input`, `resize`, `history` | [Terminal relay](#terminal-relay) |
 | `transcript`, `transcript_appended`, `transcript_search` | [Reading transcripts](#reading-transcripts) |
 | `snapshot` | [Snapshots](#snapshots) |
 | `workspace_file` | [Workspace images](#workspace-images) |
@@ -1071,9 +1078,12 @@ An arrow shows a request and its reply.
 | `resolve` | [Resolving a launch](#resolving-a-launch) |
 | `manifest`, `manifest_save`, `manifest_transfer` | [Manifest tab](#manifest-tab) |
 | `bottle_chain`, `bottle_write` | [Bottle tab](#bottle-tab) |
-| `audit_record`, `audit_head`, `audit_unlock_challenge`, `audit_unlock`, `decrypt_audit_records` | [Audit records on the console](#audit-records-on-the-console) |
-| `list_secrets`, `set_secret`, `operator_egress_allow` | [What pairing lets the console do](#what-pairing-lets-the-console-do) |
-| `approval` -> `approval_answered` | [Answering a card](#answering-a-card) |
+| `audit_record`, `audit_head`, `audit_unlock_challenge`, `audit_unlock`, `decrypt_audit_records`, `audit_query` -> `audit_events` | [Audit records on the console](#audit-records-on-the-console) |
+| `list_secrets`, `set_secret`, `operator_egress_allow`, `forge_connect` | [What pairing lets the console do](#what-pairing-lets-the-console-do) |
+| `attention`, `activity`, `approval` -> `approval_answered`, `forge_connect_answer`, `add_repo_answer`, `create_repo_answer`, `launch_bottle_answer` | [Answering a card](#answering-a-card) |
+| `canary_fired`, `resolve_canary` | [Canaries](#canaries) |
+| `refresh_credentials` -> `credentials_refreshed`, `credential_status` -> `credentials_status` | [A running agent's credentials](#a-running-agents-credentials) |
+| `admin_host_announce`, `minter_policy_report` | [The admin host](#the-admin-host) |
 
 ### Answering a card
 
@@ -1082,6 +1092,23 @@ Allow, Allow for project or Deny comes back as `approval` (`agent_id`,
 `decision`, `since`). A card whose option is in `CARD_ANSWERS`
 (`contract/console_link.py`) takes that message instead, and `approval`
 only to deny it.
+
+| Option | Answered by |
+|---|---|
+| `forge_connect` | `forge_connect_answer` |
+| `add_repo` | `add_repo_answer` |
+| `create_repo` | `create_repo_answer` |
+| `launch_bottle` | `launch_bottle_answer` |
+
+- The link raises each agent's oldest pending request, and only when it
+  changes. Once nothing waits, it sends `activity` (`agent_id`) to clear
+  the card.
+- A `gitleaks-allow` card lists each finding the git-gate hook wrote, as
+  `gitleaks: rule=… file=… line=…` ([git-gate.md](git-gate.md)).
+- Findings are read only in the exact shape the hook writes them. Anything
+  else in the request is the agent's text. The card then shows no findings,
+  only that it can't read them, so a finding the agent wrote never shows
+  beside the real ones.
 
 - From link protocol 2, the console sends `approval` with a `request_id`.
   The host replies `approval_answered` with a `message` once it's applied,
@@ -1093,6 +1120,48 @@ only to deny it.
   `launch-bottle`) is refused with an error that the console may need
   updating.
 - A console of protocol 1 sends no `request_id` and gets no reply.
+
+### Canaries
+
+The link tells the console when a running agent's canary fires, as
+`canary_fired`. The console's resolution comes back as `resolve_canary`.
+
+- `canary_fired` carries `agent_id`, `event_id`, `bottle_slug`, `reason`,
+  `request_path` and `fired_at`. It's sent once per event per connection.
+- `resolve_canary` (`event_id`, `bottle_slug`, `action`) is passed to the
+  orchestrator. An event still unresolved after it is sent again.
+
+### A running agent's credentials
+
+Two requests act on a running agent's credentials. Neither reply carries a
+value.
+
+| Request | Reply | Does |
+|---|---|---|
+| `refresh_credentials` (`agent_id`) | `credentials_refreshed` | re-reads its [forwarded host login](#forwarded-host-logins) now and pushes it to the gateway |
+| `credential_status` (`agent_id`) | `credentials_status` | lists its [`credentials:` block](credentials.md) credentials: `label`, `kind`, `principal`, `expires_at`, `agent_can_read` |
+
+An agent that isn't running on this host gets an `error` in place of the
+result.
+
+### The admin host
+
+On each connect the host says whether it's the admin host, with
+`admin_host_announce`. An admin host also sends its minter policy, as
+`minter_policy_report` (see [credentials](credentials.md)).
+
+```
+{"type": "admin_host_announce", "admin": true, "public_key": "<hex>"}
+{"type": "admin_host_announce", "admin": false}
+{"type": "minter_policy_report",
+ "credentials": [{"label", "source", "settings", "allow_hosts", "agent_can_read"}]}
+```
+
+- A host is the admin host while it holds the vault's age key.
+- The console marks an admin host's role, and clears the role and its
+  reported policy from a host that says `admin: false`.
+- The policy report never holds a value.
+- Both are pushes, with no `request_id` and no reply.
 
 ### Library sync
 
@@ -1699,6 +1768,12 @@ keeps the record.
 The console's relay is one tmux client per agent. The console's `resize`
 sizes it, to the most recent viewer's terminal.
 
+- `input` (`agent_id`, `data`) types into the agent's terminal. It's dropped
+  unless the agent is `remote.writable`.
+- `history` (`agent_id`, `lines`) -> `history` (`text`, `size`, `limit`)
+  returns scrolled-off history, at most 3000 lines. An agent with no relay
+  gets empty text.
+
 The link keeps the last size asked for each running agent. It opens every
 new relay, including one reopened after a broken stream, at that size.
 
@@ -2161,7 +2236,11 @@ Paths are under `bot_bottle/control/hostctl/` unless shown otherwise.
 | Forwarded host logins | `credential_refresh.py`, `AgentProvider.refresh_credentials` |
 | Bottle suggestions | `architect_bottle.py`, `architect_setting.py`, `suggest_link.py` |
 | Firehose | `firehose.py`, `firehose_sinks.py` |
-| Remote access | `remote.py`, `pairing.py`, `link_refusal.py` |
+| Remote access | `remote.py`, `pairing.py`, `link_refusal.py`, `link_relay.py`, `link_protocol.py`, `bot_bottle/contract/console_link.py` |
+| Answering a card | `approval_answer.py`, `remote_actions.py`, `bot_bottle/approvals.py` |
+| Canaries | `canary_link.py` |
+| A running agent's credentials | `credential_renewer.py`, `remote_actions.refresh_credentials` |
+| The admin host | `admin_service.py`, `bot_bottle/admin_host.py`, `bot_bottle/minter.py` |
 | Host stats | `host_stats.py`, `bot_bottle/forge_alerts.py`, `bottle_metrics.py` |
 | Live metrics | `live_metrics.py` |
 | Blocks | `block_link.py` |

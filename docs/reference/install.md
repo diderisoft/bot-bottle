@@ -12,8 +12,8 @@ curl -fsSL https://raw.githubusercontent.com/diderisoft/bot-bottle/main/install.
 
 - **Every host:** git and tmux 3.1+. Python 3.11+ if you have it. Otherwise
   the installer fetches one.
-- **Linux:** KVM, the `firecracker` binary and e2fsprogs for the firecracker
-  backend.
+- **Linux:** KVM and e2fsprogs for the firecracker backend. `bot-bottle
+  install` downloads the `firecracker` binary when none is on `PATH`.
 - **macOS:** an Apple silicon Mac with Apple's `container` CLI. Docker
   (`--backend=docker`) is the fallback anywhere else.
 
@@ -261,8 +261,9 @@ Debian/Ubuntu interpreters are all externally managed (PEP 668), which blocks
 
 ### A backend
 
-The installer deliberately does *not* install a backend. `bot-bottle doctor`
-reports what's missing afterwards.
+The installer deliberately does *not* install a backend. The one exception is
+the `firecracker` binary, which `bot-bottle install` downloads on a KVM host
+that lacks it. `bot-bottle doctor` reports what's missing afterwards.
 
 | Backend | Needs |
 |---|---|
@@ -290,10 +291,13 @@ not, and is never offered for install.
 `doctor` ends with `next:`, the most pressing of:
 
 1. restart the host controller (`up --restart`)
-2. set up the backend (`install --backend=…`)
-3. write starters (`setup`)
-4. start the services (`up`)
-5. else run `bot-bottle`
+2. on a Mac without Apple Container, its backend not chosen by hand: install
+   Apple Container
+3. set up the backend (`install --backend=…`)
+4. pair again, when the console no longer knows this host
+5. write starters (`setup`), when no agent can start here
+6. start the services (`up`)
+7. else run `bot-bottle`
 
 #### Host setup and sudo
 
@@ -345,7 +349,7 @@ BOT_BOTTLE_BACKEND=firecracker bot-bottle start <agent>
 It needs:
 
 - **`/dev/kvm`**, present and accessible.
-- **`firecracker`** on `PATH`.
+- **`firecracker`** on `PATH`, or downloaded by `install`.
 - **e2fsprogs** (`mke2fs`, `debugfs`, `e2fsck`, `resize2fs`) for building
   root filesystems.
 - **A one-time privileged network setup:** the per-bottle TAP pool plus the
@@ -357,8 +361,11 @@ BIOS/firmware. The invoking user must be in the `kvm` group:
 
 bot-bottle preflights this and reports exactly what's missing.
 
-**firecracker.** Take a release from
-<https://github.com/firecracker-microvm/firecracker/releases>.
+**firecracker.** A `firecracker` already on `PATH` is used as it is.
+Without one, `bot-bottle install --backend=firecracker` downloads the pinned
+release (`backend/firecracker/binary.py`, the version CI runs) into
+`~/.local/bin`, and checks the tarball's sha256. It then downloads the guest
+kernel and dropbear into the firecracker cache.
 
 **Docker is optional.** `bot-bottle up --build` needs it to build the infra
 images from source rather than downloading a release's prebuilt ones. Docker
@@ -395,8 +402,9 @@ add your user to the `kvm` group.
 For `bot-bottle up --build`, enable `virtualisation.docker` and add your user
 to the `docker` group.
 
-`firecracker` isn't in nixpkgs as a user binary by default. Install the
-release binary, pin the version, and put it on `PATH`.
+`firecracker` isn't in nixpkgs as a user binary by default. `install`
+downloads the pinned release into `~/.local/bin`, or you can put your own on
+`PATH`.
 
 #### Docker
 
