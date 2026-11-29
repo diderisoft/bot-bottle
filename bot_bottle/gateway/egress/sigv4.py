@@ -37,6 +37,9 @@ _UNRESERVED = frozenset(
 # Regex matching a valid SigV4 Authorization header.
 # AWS4-HMAC-SHA256 Credential=AKID/date/region/service/aws4_request,
 # SignedHeaders=hdr1;hdr2;..., Signature=hex
+# Services that sign the path encoded once (S3 and its variants).
+_S3_SERVICES = frozenset({"s3", "s3-object-lambda", "s3express", "s3-outposts"})
+
 _AUTH_RE = re.compile(
     r"^AWS4-HMAC-SHA256\s+"
     r"Credential=(?P<akid>[^/]+)/(?P<date>\d{8})/(?P<region>[^/]+)/(?P<service>[^/]+)/aws4_request\s*,\s*"
@@ -164,7 +167,7 @@ def resign(
     *,
     service: str | None = None,
     region: str | None = None,
-    double_encode_path: bool = True,
+    double_encode_path: bool | None = None,
 ) -> None:
     """Re-sign a SigV4 request in-place.
 
@@ -200,18 +203,22 @@ def resign(
     scope_date = m.group("date")
     scope_region = region or m.group("region")
     scope_service = service or m.group("service")
+    if double_encode_path is None:
+        # S3 signs the path as sent, encoded once; every other service
+        # encodes it again (the SigV4 spec's exception).
+        double_encode_path = scope_service not in _S3_SERVICES
 
     # --- build the datetime strings ---
     # Use the date from the scope (which came from the agent) so the
     # re-signed request matches the x-amz-date header the agent sent.
     # If we used now() we'd diverge from the x-amz-date the agent embedded
     # and the server would reject us.
-    amz_date_header = headers.get("x-amz-date", "")
-    if amz_date_header and len(amz_date_header) == 16:
-        amz_date = amz_date_header
-    else:
-        # Fallback: reconstruct from scope_date with 000000Z time component.
-        amz_date = f"{scope_date}T000000Z"
+    amz_date = next((v for k, v in headers.items() if k.lower() == "x-amz-date"), "")
+    if len(amz_date) != 16 or not amz_date.startswith(scope_date):
+        # A made-up time would be signed but not sent, and AWS refuses that.
+        raise SigV4Error(
+            "aws-sigv4: the request needs an x-amz-date header (YYYYMMDDTHHMMSSZ) "
+            "on its Authorization header's scope date")
 
     # --- normalize headers for signing ---
     # Work on a copy: lowercase all names for the canonical form.
@@ -300,6 +307,12 @@ def resign(
                 break
         if not found:
             headers["x-amz-security-token"] = real_session
+
+    # The payload hash signed is the one sent (the agent's may not match the
+    # body, as sent).
+    for k in list(headers.keys()):
+        if k.lower() == "x-amz-content-sha256":
+            headers[k] = payload_hash
 
     # Set the new Authorization header.
     headers["authorization"] = auth_header

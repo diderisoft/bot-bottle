@@ -707,6 +707,14 @@ class TestEgressEnvEntries(unittest.TestCase):
         self.assertEqual((), egress_gateway_env_entries(plan))
         self.assertEqual((), egress_agent_env_entries(plan))
 
+    def test_the_gateway_knows_the_placeholder_akid_the_agent_signs_with(self):
+        # So it re-signs only requests signed with it (PRD 0096).
+        plan = EgressPlan(slug="s", routes_path=Path("/tmp/r.yaml"), routes=(),
+                          token_env_map={}, aws_placeholder_akid="AKIABBPLACEHOLDER000")
+        self.assertIn("BB_SIGV4_PLACEHOLDER_AKID=AKIABBPLACEHOLDER000",
+                      egress_gateway_env_entries(plan))
+        self.assertIn("AWS_ACCESS_KEY_ID=AKIABBPLACEHOLDER000", egress_agent_env_entries(plan))
+
 
 if __name__ == "__main__":
     unittest.main()
