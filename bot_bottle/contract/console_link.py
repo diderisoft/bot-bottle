@@ -36,7 +36,7 @@ CONSOLE_MESSAGES: frozenset[str] = frozenset({
     "hello", "ping", "list_local",
     # agents
     "launch", "resume", "stop", "rename", "snapshot", "refresh_credentials",
-    "metrics_watch",
+    "credential_status", "metrics_watch",
     # terminals
     "input", "resize", "history",
     # supervise cards: allow/deny, and the answers in CARD_ANSWERS
