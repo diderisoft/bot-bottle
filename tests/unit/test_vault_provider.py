@@ -122,6 +122,21 @@ class TestManifestVaultSource(TmpCase):
         # The host asking is this one, never a name the manifest gives.
         assert "host" not in allowed
 
+    def test_a_vault_credential_is_read_again_before_long(self) -> None:
+        # So a rotated value reaches running bottles: the renewer renews it.
+        from datetime import datetime, timezone
+        from bot_bottle.credentials import (VAULT_RECHECK, _VaultProvider,  # pyright: ignore[reportPrivateUsage]
+                                            MintedCredential, KIND_TOKEN)
+        from bot_bottle.secret_source import MappingSecrets
+        self.patch("bot_bottle.admin_host.is_admin_host", return_value=True)
+        self.patch("bot_bottle.control.hostctl.pairing.node_id", return_value="n")
+        self.patch("bot_bottle.minter.issue_credential", return_value=MintedCredential(
+            KIND_TOKEN, {"token": "v"}, None, "minter:tok"))
+        before = datetime.now(timezone.utc)
+        cred = _VaultProvider().mint("tok", "b", {"label": "tok"}, MappingSecrets({}))
+        assert cred.expires_at is not None
+        assert before + VAULT_RECHECK <= cred.expires_at <= datetime.now(timezone.utc) + VAULT_RECHECK
+
     def test_mint_asks_as_this_hosts_node_id(self) -> None:
         from bot_bottle.credentials import _VaultProvider, MintedCredential, KIND_TOKEN
         from bot_bottle.secret_source import MappingSecrets

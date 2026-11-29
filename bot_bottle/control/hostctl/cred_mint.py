@@ -132,6 +132,10 @@ def mint_cred_block(
                 token_ref = cred_token_ref(label, cred)
                 _write_aws_subfield_refs(minted_values, token_ref,
                                          resolved_all_fields.get(label, {}))
+            if cred.agent_can_read:  # not minted, but readable as any other
+                readable[label] = dict(resolved_all_fields.get(label, {}))
+                log.warn(f"credential {label!r}: agent_can_read is set; "
+                         "the real credential value will be readable inside the bottle")
             continue
 
         provider = reg.get(cred.source)
@@ -173,7 +177,7 @@ def mint_cred_block(
         slots = _build_slots(plan.egress_plan.token_env_map, token_ref, minted)
         cred_entries.append((label, minted, provider, settings, renewal_secrets, slots))
 
-    if not minted_values and not minted_ssh_keys and not cred_entries:
+    if not minted_values and not minted_ssh_keys and not cred_entries and not readable:
         return plan, []
 
     updated = dataclasses.replace(
@@ -351,6 +355,7 @@ def recredential_block(
     secrets_path: Path | None = None,
     *,
     registry: CredentialRegistry | None = None,
+    readable_push: Callable[[str, str, dict[str, str]], None] | None = None,
 ) -> None:
     """Re-mint a re-adopted bottle's `credentials:` block and register them."""
     # pylint: disable=import-outside-toplevel
@@ -362,6 +367,7 @@ def recredential_block(
     adopted = adoption.read(record.id)
     if adopted is None or adopted.cred_block is None or not adopted.cred_block.entries:
         return
+    readable_push = readable_push or push_readable_credential
     try:
         bottle = backend.attach_adopted(record.id, adopted)
     except Exception as e:  # pylint: disable=broad-exception-caught
@@ -376,6 +382,7 @@ def recredential_block(
     entries_by_label = {e.label: e for e in adopted.cred_block.entries}
     sorted_labels = _topo_sort({lbl: e.settings for lbl, e in entries_by_label.items()})
     minted_so_far: dict[str, MintedCredential] = {}
+    readable: set[str] = set()
     for label in sorted_labels:
         entry = entries_by_label[label]
         provider = reg.get(entry.source)
@@ -384,7 +391,10 @@ def recredential_block(
                      f"unknown source {entry.source!r}; skipping re-mint")
             continue
         try:
-            minted = provider.mint(entry.label, record.id, entry.settings, secrets,
+            # A `secret` takes its kind from its settings, as at launch.
+            settings = ({**entry.settings, "kind": entry.kind} if entry.source == "secret"
+                        else entry.settings)
+            minted = provider.mint(entry.label, record.id, settings, secrets,
                                    minted_creds=minted_so_far)
             minted_so_far[label] = minted
             if entry.kind == KIND_SSH_KEY:
@@ -393,12 +403,21 @@ def recredential_block(
                      for field_name, slot_list in entry.slots.items() for slot in slot_list}
             if slots:  # at once: the credential's parts, never some old and some new
                 push(adopted.registry_id, slots, env_var_secret)
+            if entry.agent_can_read:
+                # The orchestrator kept them in memory; give them again.
+                readable.add(entry.label)
+                try:
+                    readable_push(adopted.registry_id, entry.label, dict(minted.values))
+                except Exception as e:  # pylint: disable=broad-exception-caught  # renewal pushes again
+                    log.warn(f"bottle {record.id}: couldn't push readable credential "
+                             f"{entry.label!r}: {e}")
             cred_entries.append((entry.label, minted, provider, entry.settings,
                                  secrets, {k: tuple(v) for k, v in entry.slots.items()}))
         except Exception as e:  # pylint: disable=broad-exception-caught
             log.warn(f"bottle {record.id}: couldn't re-mint credential {entry.label!r}: {e}")
     if cred_entries:
-        cred_renewer.add(record.id, adopted.registry_id, env_var_secret, cred_entries)
+        cred_renewer.add(record.id, adopted.registry_id, env_var_secret, cred_entries,
+                         readable_labels=frozenset(readable))
 
 
 def audit_cred_entries(

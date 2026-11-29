@@ -59,6 +59,9 @@ class AdoptedCredEntry:
     # credential backs.  Used by recredential_block to re-write key files after
     # a daemon restart (the key files in stage_dir are gone).
     git_entry_names: tuple[str, ...] = ()
+    # `agent_can_read`: its values are given to the orchestrator again for
+    # `bb-credential`, which held them only in memory.
+    agent_can_read: bool = False
 
 
 @dataclass(frozen=True)
@@ -126,9 +129,10 @@ def cred_block_for(plan: "BottlePlan") -> AdoptedCredBlock | None:
                 git_entry_names=git_names,
             ))
         else:
-            # token/aws: skip secret sources (EgressTokenSecrets handles them);
-            # adopt others if they have egress slots to re-inject on restart.
-            if cred.source == "secret":
+            # token/aws: skip secret sources (EgressTokenSecrets handles them)
+            # unless readable, whose values the orchestrator needs again. Adopt
+            # others if they have egress slots to re-inject on restart.
+            if cred.source == "secret" and not cred.agent_can_read:
                 continue
             token_ref = cred_token_ref(label, cred)
             token_map = plan.egress_plan.token_env_map
@@ -140,11 +144,14 @@ def cred_block_for(plan: "BottlePlan") -> AdoptedCredBlock | None:
             slots = {field: [slot for slot, ref in token_map.items() if ref == want]
                      for field, want in refs.items()}
             slots = {field: found for field, found in slots.items() if found}
-            if not slots:
+            if cred.source == "secret":
+                slots = {}  # EgressTokenSecrets fills a secret's slots
+            elif not slots:
                 continue
             entries.append(AdoptedCredEntry(
                 label=label, source=cred.source, kind=cred.kind,
                 settings=dict(cred.settings), slots=slots,
+                agent_can_read=cred.agent_can_read,
             ))
     return AdoptedCredBlock(tuple(entries)) if entries else None
 
@@ -208,6 +215,7 @@ def _cred_block(raw: Any) -> AdoptedCredBlock | None:
                 settings=dict(e.get("settings") or {}),
                 slots={str(k): list(v) for k, v in (e.get("slots") or {}).items()},
                 git_entry_names=tuple(str(n) for n in (e.get("git_entry_names") or [])),
+                agent_can_read=e.get("agent_can_read") is True,
             ))
         except (KeyError, TypeError):
             continue

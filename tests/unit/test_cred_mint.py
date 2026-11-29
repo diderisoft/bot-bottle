@@ -145,6 +145,19 @@ class TestMintCredBlock(unittest.TestCase):
                     plan.egress_plan, token_env_map=token_env_map))
         return plan
 
+    def test_a_readable_secret_is_readable(self) -> None:
+        # Not minted, so it was never in the readable set: bb-credential had
+        # nothing for it.
+        from bot_bottle.control.hostctl.cred_mint import mint_cred_block
+        plan = self._plan(
+            bottle_extra={"credentials": {"tok": {"source": "secret", "secret": "MY_TOKEN",
+                                                  "agent_can_read": True}}},
+            token_env_map={"EGRESS_TOKEN_0": "MY_TOKEN"},
+        )
+        with mock.patch("bot_bottle.secret_source.FileSecrets", _no_file_secrets):
+            updated, _ = mint_cred_block(plan, _SLUG, MappingSecrets({"MY_TOKEN": "v"}))
+        self.assertEqual({"tok": {"token": "v"}}, updated.readable_cred_values)
+
     def test_agent_can_read_is_refused_when_its_issuer_says_no(self) -> None:
         # The admin host's minter policy says agent_can_read: false.
         from bot_bottle.control.hostctl.cred_mint import mint_cred_block
@@ -345,6 +358,19 @@ class TestCredBlockFor(unittest.TestCase):
                           "secret_access_key": ("EGRESS_TOKEN_0_SECRET",),
                           "session_token": ("EGRESS_TOKEN_0_SESSION",)},
                          {k: tuple(v) for k, v in entry.slots.items()})
+
+    def test_a_readable_secret_is_stored(self) -> None:
+        # Not minted, but its values must reach the orchestrator again.
+        plan = self._plan(
+            bottle_extra={"credentials": {"s": {"source": "secret", "secret": "X",
+                                                "agent_can_read": True}}},
+            token_env_map={"EGRESS_TOKEN_0": "X"},
+        )
+        result = cred_block_for(plan)
+        assert result is not None
+        (entry,) = result.entries
+        self.assertEqual(("s", "secret", True, {}),
+                         (entry.label, entry.source, entry.agent_can_read, entry.slots))
 
     def test_host_login_source_stored(self) -> None:
         plan = self._plan(
@@ -738,6 +764,32 @@ class TestRecredentialBlock(unittest.TestCase):
             recredential_block(mock.Mock(id=_REC), backend, renewer, push,
                                secrets_path=Path("/nonexistent"))
         return renewer, push
+
+    def _run_readable(self, entry: AdoptedCredEntry, *providers: CredentialProvider,
+                      push_fails: bool = False) -> tuple[mock.Mock, mock.Mock]:
+        readable_push = mock.Mock(side_effect=OSError("down") if push_fails else None)
+        from bot_bottle.control.hostctl import cred_mint
+        real = cred_mint.recredential_block
+
+        def with_readable(*args: Any, **kw: Any) -> None:
+            real(*args, readable_push=readable_push, **kw)
+
+        with mock.patch.object(cred_mint, "recredential_block", with_readable):
+            renewer, _push = self._run(_record(entry), *providers)
+        return renewer, readable_push
+
+    def test_a_readable_credential_is_given_to_the_orchestrator_again(self) -> None:
+        # The orchestrator held it in memory only; bb-credential needs it.
+        entry = dataclasses.replace(_entry(), agent_can_read=True)
+        renewer, readable_push = self._run_readable(entry, _FakeMintProvider(token="fresh"))
+        readable_push.assert_called_once_with("reg-1", "tok", {"token": "fresh"})
+        # And the renewer knows it's readable, so a renewal pushes it too.
+        self.assertEqual(frozenset({"tok"}), renewer.add.call_args.kwargs["readable_labels"])
+
+    def test_a_readable_push_that_fails_still_renews(self) -> None:
+        entry = dataclasses.replace(_entry(), agent_can_read=True)
+        renewer, _ = self._run_readable(entry, _FakeMintProvider(), push_fails=True)
+        renewer.add.assert_called_once()
 
     def test_remints_pushes_each_slot_and_registers(self) -> None:
         renewer, push = self._run(_record(_entry()), _FakeMintProvider(token="fresh"))
