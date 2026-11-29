@@ -26,7 +26,6 @@ from .util import ManifestError, as_json_object, as_value_dict
 
 # Source names whose `kind` is implied (they mint exactly one kind).
 _IMPLIED_KINDS: dict[str, str] = {
-    "prompt": KIND_TOKEN,
     "host_login": KIND_TOKEN,
     "assume_role": "aws",
     "profile": "aws",
@@ -40,7 +39,6 @@ _IMPLIED_KINDS: dict[str, str] = {
 _SOURCE_SETTINGS: dict[str, frozenset[str]] = {
     "secret": frozenset({"kind", "secret", "access_key_id", "secret_access_key",
                          "session_token", "private_key", "public_key"}),
-    "prompt": frozenset({"message"}),
     "host_login": frozenset({"harness"}),
     "file": frozenset({"path", "private_key_path", "public_key_path"}),
     "gitea_deploy_key": frozenset({"api_url", "token", "repo", "read_only"}),

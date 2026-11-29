@@ -193,35 +193,6 @@ class _SecretProvider(CredentialProvider):
                      lifetime="doesn't expire", starts_from="secrets file")
 
 
-class _PromptProvider(CredentialProvider):
-    """Asks the user for a value at launch (equivalent to `"?message"` in env:).
-
-    The value is typed once and held for the bottle's life; it is not stored.
-    """
-
-    source = "prompt"
-    kinds = (KIND_TOKEN,)
-    project_definable = True
-
-    def mint(self, label: str, bottle_id: str,
-             settings: Mapping[str, object], secrets: SecretSource,
-             *, minted_creds: Mapping[str, MintedCredential] | None = None,
-             ) -> MintedCredential:
-        message = str(settings.get("message", label))
-        # The actual value is collected at launch from the user; the host
-        # controller looks it up from the launch answers by label+message.
-        # An absent answer is treated as an empty string (the same as today
-        # for `"?message"` env entries).
-        value = secrets.get(f"__prompt__{label}") or ""
-        return MintedCredential(KIND_TOKEN, {"token": value}, None, f"prompted:{message}")
-
-    def describe(self, settings: Mapping[str, object]) -> Grant:
-        message = str(settings.get("message", ""))
-        return Grant(acts_as="", authority="", scope="",
-                     lifetime="doesn't expire",
-                     starts_from=f"asks: {message}" if message else "asks at launch")
-
-
 class _HostLoginProvider(CredentialProvider):
     """The host's own login for a named agent harness (e.g. Codex, Claude).
 
@@ -740,7 +711,6 @@ class _VaultProvider(CredentialProvider):
 
 _BUILTIN_PROVIDERS: tuple[CredentialProvider, ...] = (
     _SecretProvider(),
-    _PromptProvider(),
     _HostLoginProvider(),
     _FileProvider(),
     _GiteaDeployKeyProvider(),

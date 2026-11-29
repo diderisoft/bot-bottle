@@ -155,7 +155,7 @@ class TestProposalRoundTrip(unittest.TestCase):
         raw = self._minimal(credential_edits=[
             {"source": "secret", "settings": {}},      # no label
             {"label": "tok", "settings": {}},           # no source
-            {"label": "ok", "source": "prompt"},        # valid
+            {"label": "ok", "source": "host_login"},    # valid
         ])
         p = Proposal.from_dict(raw)
         self.assertEqual(1, len(p.credential_edits))

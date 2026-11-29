@@ -96,12 +96,10 @@ class TestParseCredentialsBlock(unittest.TestCase):
         }})
         self.assertEqual(creds["deploy-key"].kind, "ssh-key")
 
-    def test_prompt_source(self):
-        creds = _creds({"api-key": {"source": "prompt", "message": "Enter your API key"}})
-        c = creds["api-key"]
-        self.assertEqual(c.source, "prompt")
-        self.assertEqual(c.kind, "token")
-        self.assertEqual(c.settings["message"], "Enter your API key")
+    def test_prompt_isnt_a_source(self):
+        # Nothing asked for its value: it minted an empty token. Removed.
+        with self.assertRaisesRegex(ManifestError, "prompt"):
+            _creds({"api-key": {"source": "prompt", "message": "Enter your API key"}})
 
     def test_agent_can_read_false_by_default(self):
         creds = _creds({"tok": {"source": "secret", "secret": "MY_TOKEN"}})
@@ -122,7 +120,7 @@ class TestParseCredentialsBlock(unittest.TestCase):
 
     def test_kind_mismatch_raises(self):
         with self.assertRaises(ManifestError):
-            _creds({"key": {"source": "prompt", "kind": "aws"}})
+            _creds({"key": {"source": "host_login", "harness": "claude", "kind": "aws"}})
 
     def test_missing_source_raises(self):
         with self.assertRaises(ManifestError):
@@ -239,12 +237,14 @@ class TestSettingsValueForms(unittest.TestCase):
 
     def test_malformed_at_refused(self) -> None:
         with self.assertRaisesRegex(ManifestError, "'@' must be followed by a credential label"):
-            _creds({"k": {"source": "prompt", "message": "@BadLabel"}})
+            _creds({"k": {"source": "assume_role", "role_arn": "arn:aws:iam::1:role/r",
+                          "session_name": "@BadLabel"}})
 
     def test_double_at_kept_as_written(self) -> None:
         # Unescaped where the value is used (`sigil_ref.literal`), not at load.
-        creds = _creds({"k": {"source": "prompt", "message": "@@not-a-ref"}})
-        self.assertEqual(creds["k"].settings["message"], "@@not-a-ref")
+        creds = _creds({"k": {"source": "assume_role", "role_arn": "arn:aws:iam::1:role/r",
+                              "session_name": "@@not-a-ref"}})
+        self.assertEqual(creds["k"].settings["session_name"], "@@not-a-ref")
 
     def test_reserved_secret_name_refused(self) -> None:
         with self.assertRaisesRegex(ManifestError, "reserved"):
@@ -355,17 +355,17 @@ class TestManifestBottleCredentials(unittest.TestCase):
         self.assertEqual(route.TokenRef, "MY_TOKEN")
         self.assertEqual(route.CredLabel, "")
 
-    def test_prompt_credential(self):
+    def test_minted_credential(self):
         b = _bottle({
             "credentials": {
-                "api-key": {"source": "prompt", "message": "Enter API key"},
+                "api-key": {"source": "host_login", "harness": "claude"},
             },
             "egress": {"routes": [{
                 "host": "api.example.com",
                 "auth": {"type": "bearer", "value": "@api-key"},
             }]},
         })
-        self.assertEqual(b.credentials["api-key"].source, "prompt")
+        self.assertEqual(b.credentials["api-key"].source, "host_login")
 
     def test_token_auth_header_cred_ref(self):
         b = _bottle({
