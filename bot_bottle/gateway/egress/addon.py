@@ -48,7 +48,7 @@ from bot_bottle.gateway.egress.matching import (
     decide,
     match_route,
 )
-from bot_bottle.gateway.egress.addon_sigv4 import apply_sigv4_resign
+from bot_bottle.gateway.egress.addon_sigv4 import apply_sigv4_resign, redact_session
 from bot_bottle.gateway.egress.request_pipeline import (
     evaluate_route_policy,
     git_block_reason,
@@ -741,6 +741,7 @@ class EgressAddon:
         """Inbound DLP on response headers and body, against the flow's stashed
         policy."""
         self._firehose_end(flow)  # once per flow; a block already ended it
+        redact_session(flow)  # before anything reads or logs the response
         config, slug, env = self._flow_ctx(flow)
         route = match_route(config.routes, flow.request.host)
         if route is None or not route.inspect:

@@ -85,6 +85,10 @@ def egress_gateway_env_entries(plan: "EgressPlan") -> tuple[str, ...]:
     if plan.canary and plan.canary_env:
         env.append(f"{plan.canary_env}={plan.canary}")
         env.append(f"BOT_BOTTLE_SENSITIVE_PREFIXES={plan.canary_env}")
+    if plan.aws_placeholder_akid:
+        # The AKID the agent signs with (no secret: the agent holds it too),
+        # so the gateway re-signs only requests signed with it.
+        env.append(f"BB_SIGV4_PLACEHOLDER_AKID={plan.aws_placeholder_akid}")
     return tuple(env)
 
 

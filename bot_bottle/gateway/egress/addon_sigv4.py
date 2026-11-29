@@ -5,6 +5,7 @@ Extracted from addon.py to stay within the runtime module size ceiling.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -12,6 +13,12 @@ if TYPE_CHECKING:
     from mitmproxy import http  # type: ignore[import-not-found]
 
     from .request_pipeline import RoutePolicyResult
+
+# The real session token, kept on a flow re-signed with it, so the
+# response's echo of it (an S3 SignatureDoesNotMatch body carries the
+# canonical request) is redacted before the agent sees it.
+_SESSION_KEY = "bot_bottle.sigv4_session"
+_AKID_RE = re.compile(r"Credential=([^/,\s]+)/")
 
 
 def apply_sigv4_resign(
@@ -37,7 +44,8 @@ def apply_sigv4_resign(
 
     # Defense-in-depth: verify the client used the placeholder AKID.
     if result.sigv4_placeholder and client_auth:
-        if result.sigv4_placeholder not in client_auth:
+        akid = _AKID_RE.search(client_auth)
+        if akid is None or akid.group(1) != result.sigv4_placeholder:
             _block(
                 flow,
                 "egress: aws-sigv4: request Authorization header does not "
@@ -66,7 +74,8 @@ def apply_sigv4_resign(
             path=path,
             query=query,
             headers=headers,
-            body=flow.request.content or b"",
+            # The bytes as sent (still compressed, if they are): what AWS hashes.
+            body=flow.request.raw_content or b"",
             real_akid=akid,
             real_secret=secret,
             real_session=session,
@@ -89,4 +98,20 @@ def apply_sigv4_resign(
     # Set new/updated headers.
     for name, value in headers.items():
         flow.request.headers[name] = value
+    if session:
+        flow.metadata[_SESSION_KEY] = session
     return True
+
+
+def redact_session(flow: "http.HTTPFlow") -> None:
+    """Take the real session token out of a re-signed flow's response, its
+    headers and body (an AWS error can echo the canonical request)."""
+    session = flow.metadata.get(_SESSION_KEY)
+    if not session or flow.response is None:
+        return
+    for name, value in list(flow.response.headers.items()):
+        if session in value:
+            flow.response.headers[name] = value.replace(session, "[redacted]")
+    body = flow.response.content
+    if body and session.encode() in body:
+        flow.response.content = body.replace(session.encode(), b"[redacted]")

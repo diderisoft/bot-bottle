@@ -4,13 +4,14 @@ manifest's `auth: {type: aws-sigv4, keys: @label}` rules."""
 
 from __future__ import annotations
 
+import hashlib
 import unittest
 from types import SimpleNamespace
 from typing import Any
 
 from bot_bottle.contract import blocks
 from bot_bottle.gateway.egress import sigv4
-from bot_bottle.gateway.egress.addon_sigv4 import apply_sigv4_resign
+from bot_bottle.gateway.egress.addon_sigv4 import apply_sigv4_resign, redact_session
 from bot_bottle.manifest.egress import _parse_auth  # pyright: ignore[reportPrivateUsage]
 from bot_bottle.manifest.util import ManifestError
 
@@ -28,13 +29,15 @@ def _client_auth(akid: str = PLACEHOLDER) -> str:
             f" SignedHeaders=host;x-amz-date, Signature=aabbcc")
 
 
-def _flow(query: str = "", extra: dict[str, str] | None = None) -> Any:
+def _flow(query: str = "", extra: dict[str, str] | None = None, path: str = "/",
+          raw: bytes = b"Action=GetCallerIdentity") -> Any:
     headers = {"host": HOST, "x-amz-date": AMZ_DATE,
                "x-amz-security-token": "client-session", **(extra or {})}
     request = SimpleNamespace(method="POST", host=HOST,
-                              path="/" + (f"?{query}" if query else ""),
-                              content=b"Action=GetCallerIdentity", headers=headers)
-    return SimpleNamespace(request=request)
+                              path=path + (f"?{query}" if query else ""),
+                              raw_content=raw, content=b"decoded, never signed",
+                              headers=headers)
+    return SimpleNamespace(request=request, metadata={}, response=None)
 
 
 def _result(placeholder: str = PLACEHOLDER, session: str = "real-session") -> Any:
@@ -74,6 +77,36 @@ class ApplyResign(unittest.TestCase):
         self.assertIn("placeholder AKID", self.blocked[0][0])
         self.assertNotIn("authorization", flow.request.headers)  # left unsigned
 
+    def test_the_placeholder_must_be_the_akid_not_just_in_the_header(self) -> None:
+        flow = _flow()
+        auth = _client_auth("AKIASOMEOTHERKEY0000") + f" {PLACEHOLDER}"
+        self.assertFalse(apply_sigv4_resign(flow, auth, _result(), {}, self.block))
+        self.assertIn("placeholder AKID", self.blocked[0][0])
+
+    def test_the_body_hashed_is_the_one_sent(self) -> None:
+        # Compressed on the wire: AWS hashes those bytes, not the decoded body.
+        flow = _flow(raw=b"\x1f\x8bcompressed", extra={"x-amz-content-sha256": "x"})
+        self.assertTrue(apply_sigv4_resign(flow, _client_auth(), _result(), {}, self.block))
+        self.assertEqual(hashlib.sha256(b"\x1f\x8bcompressed").hexdigest(),
+                         flow.request.headers["x-amz-content-sha256"])
+
+    def test_the_session_token_is_redacted_from_the_response(self) -> None:
+        # An S3 SignatureDoesNotMatch body carries the canonical request.
+        flow = _flow()
+        self.assertTrue(apply_sigv4_resign(flow, _client_auth(), _result(), {}, self.block))
+        flow.response = SimpleNamespace(
+            headers={"x-amz-echo": "tok real-session"},
+            content=b"<CanonicalRequest>x-amz-security-token:real-session</CanonicalRequest>")
+        redact_session(flow)
+        self.assertNotIn(b"real-session", flow.response.content)
+        self.assertEqual("tok [redacted]", flow.response.headers["x-amz-echo"])
+
+    def test_a_flow_not_re_signed_is_left_alone(self) -> None:
+        flow = _flow()
+        flow.response = SimpleNamespace(headers={}, content=b"real-session")
+        redact_session(flow)
+        self.assertEqual(b"real-session", flow.response.content)
+
     def test_a_request_the_signer_refuses_is_blocked(self) -> None:
         flow = _flow(query="X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=x")
         self.assertFalse(apply_sigv4_resign(flow, _client_auth(), _result(), {}, self.block))
@@ -88,12 +121,36 @@ class SignerEdges(unittest.TestCase):
         self.assertEqual("/a%2520b/c%20d", canonical("/a%20b/c d"))
         self.assertEqual("/", canonical(""))
 
-    def test_a_request_without_x_amz_date_or_host_still_signs(self) -> None:
-        headers = {"authorization": _client_auth()}
+    def test_a_request_without_host_signs_over_the_routes(self) -> None:
+        headers = {"authorization": _client_auth(), "x-amz-date": AMZ_DATE}
         sigv4.resign("GET", HOST, "/", "", headers, b"", REAL_AKID, REAL_SECRET, "")
         self.assertTrue(headers["authorization"].startswith(
             f"AWS4-HMAC-SHA256 Credential={REAL_AKID}/{DATE}/"))
-        self.assertIn("host", headers["authorization"])  # signed over the route's host
+        self.assertIn("host", headers["authorization"])
+
+    def test_a_request_without_x_amz_date_is_refused(self) -> None:
+        # A time made up here would be signed but never sent: AWS refuses it.
+        for headers in ({"authorization": _client_auth()},
+                        {"authorization": _client_auth(), "x-amz-date": "20990101T000000Z"}):
+            with self.subTest(headers=headers), self.assertRaisesRegex(sigv4.SigV4Error,
+                                                                       "x-amz-date"):
+                sigv4.resign("GET", HOST, "/", "", headers, b"", REAL_AKID, REAL_SECRET, "")
+
+    def test_s3_is_signed_over_the_path_as_sent(self) -> None:
+        def signed(service: str) -> str:
+            auth = _client_auth().replace("/sts/", f"/{service}/")
+            headers = {"authorization": auth, "x-amz-date": AMZ_DATE}
+            sigv4.resign("GET", HOST, "/my%20key", "", headers, b"", REAL_AKID, REAL_SECRET, "")
+            return headers["authorization"]
+        s3 = signed("s3")
+        headers = {"authorization": _client_auth().replace("/sts/", "/s3/"), "x-amz-date": AMZ_DATE}
+        sigv4.resign("GET", HOST, "/my%20key", "", headers, b"", REAL_AKID, REAL_SECRET, "",
+                     double_encode_path=False)
+        self.assertEqual(headers["authorization"], s3)
+        headers = {"authorization": _client_auth(), "x-amz-date": AMZ_DATE}
+        sigv4.resign("GET", HOST, "/my%20key", "", headers, b"", REAL_AKID, REAL_SECRET, "",
+                     double_encode_path=True)
+        self.assertEqual(headers["authorization"], signed("sts"))
 
 
 class ManifestAuth(unittest.TestCase):
