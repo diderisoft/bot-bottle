@@ -151,8 +151,65 @@ class TestCmdVault(TmpCase):
 
     def test_add_wrong_args(self) -> None:
         from bot_bottle.cli.commands.vault import cmd_vault
-        result = cmd_vault(["add", "only-one"])
+        result = cmd_vault(["add"])
         assert result == 1
+
+    def _vault_root(self) -> Path:
+        from bot_bottle.admin_host import generate_age_key
+        root = self.tmp_path / "bb"
+        generate_age_key(root)
+        self.patch("bot_bottle.paths.bot_bottle_root", return_value=root)
+        return root
+
+    def _stdin(self, text: str, *, tty: bool = False) -> None:
+        stdin = io.StringIO(text)
+        stdin.isatty = lambda: tty  # type: ignore[method-assign]
+        self.patch("sys.stdin", stdin)
+
+    @skip_no_crypto
+    def test_a_value_as_an_argument_is_refused(self) -> None:
+        # It would show in ps to every local user, and in shell history.
+        from bot_bottle.admin_host import vault_list
+        from bot_bottle.cli.commands.vault import cmd_vault
+        root = self._vault_root()
+        self._stdin("")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(1, cmd_vault(["add", "fly-token", "s3cret"]))
+            self.assertEqual(1, cmd_vault(["rotate", "fly-token", "s3cret"]))
+        self.assertIn("not as an argument", err.getvalue())
+        self.assertNotIn("s3cret", err.getvalue())
+        self.assertEqual([], vault_list(root))
+
+    @skip_no_crypto
+    def test_add_and_rotate_read_stdin(self) -> None:
+        from bot_bottle.admin_host import vault_get
+        from bot_bottle.cli.commands.vault import cmd_vault
+        root = self._vault_root()
+        self._stdin("tok_one\n")
+        self.assertEqual(0, cmd_vault(["add", "fly-token"]))
+        self._stdin("tok_two")
+        self.assertEqual(0, cmd_vault(["rotate", "fly-token"]))
+        self.assertEqual("tok_two", vault_get("fly-token", root))
+
+    @skip_no_crypto
+    def test_on_a_terminal_the_value_is_prompted_for_unechoed(self) -> None:
+        from bot_bottle.admin_host import vault_get
+        from bot_bottle.cli.commands.vault import cmd_vault
+        root = self._vault_root()
+        self._stdin("", tty=True)
+        self.patch("getpass.getpass", return_value="typed")
+        self.assertEqual(0, cmd_vault(["add", "fly-token"]))
+        self.assertEqual("typed", vault_get("fly-token", root))
+
+    @skip_no_crypto
+    def test_an_empty_value_is_refused(self) -> None:
+        from bot_bottle.admin_host import vault_list
+        from bot_bottle.cli.commands.vault import cmd_vault
+        root = self._vault_root()
+        self._stdin("\n")
+        self.assertEqual(1, cmd_vault(["add", "fly-token"]))
+        self.assertEqual([], vault_list(root))
 
     def test_vault_registered_in_commands(self) -> None:
         from bot_bottle.cli.commands import COMMANDS

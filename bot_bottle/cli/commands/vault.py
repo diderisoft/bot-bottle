@@ -2,23 +2,55 @@
 
 Subcommands:
   init                  generate an age key pair and create an empty vault
-  add  <label> <value>  store a new secret
-  rotate <label> <val>  update an existing secret's value
+  add  <label>          store a new secret
+  rotate <label>        update an existing secret's value
   delete <label>        remove a secret
   list                  print labels and creation dates (no values)
+
+add and rotate read the value from a prompt that doesn't echo it, or from
+stdin when it isn't a terminal (`... | bot-bottle vault add fly-token`). Never
+as an argument: that shows in `ps` to every local user, and stays in the
+shell's history.
 """
 
 from __future__ import annotations
 
+import getpass
 import sys
 
 
 def _usage() -> int:
     print("usage: bot-bottle vault <init|add|rotate|delete|list>", file=sys.stderr)
-    print("       bot-bottle vault add <label> <value>", file=sys.stderr)
-    print("       bot-bottle vault rotate <label> <new-value>", file=sys.stderr)
+    print("       bot-bottle vault add <label>     (the value from a prompt or stdin)",
+          file=sys.stderr)
+    print("       bot-bottle vault rotate <label>  (the new value from a prompt or stdin)",
+          file=sys.stderr)
     print("       bot-bottle vault delete <label>", file=sys.stderr)
     return 1
+
+
+def _value(sub: str, rest: list[str]) -> str | None:
+    """The value for `vault add|rotate <label>`: prompted (not echoed) on a
+    terminal, else stdin less one trailing newline. None, said why, when
+    it's given as an argument, or empty."""
+    if len(rest) != 1:
+        if len(rest) == 2:
+            print(f"error: give the value on stdin or at the prompt, not as an argument "
+                  f"(it shows in ps and your shell's history): bot-bottle vault {sub} "
+                  f"{rest[0]}", file=sys.stderr)
+        else:
+            print(f"usage: bot-bottle vault {sub} <label>", file=sys.stderr)
+        return None
+    if sys.stdin.isatty():
+        value = getpass.getpass(f"value for {rest[0]}: ")
+    else:
+        value = sys.stdin.read()
+        value = value[:-1] if value.endswith("\n") else value
+    if not value:
+        print("error: the value is empty", file=sys.stderr)
+        return None
+    return value
+
 
 
 def cmd_vault(argv: list[str]) -> int | None:
@@ -57,19 +89,19 @@ def cmd_vault(argv: list[str]) -> int | None:
             return 0
 
         if sub == "add":
-            if len(rest) != 2:
-                print("usage: bot-bottle vault add <label> <value>", file=sys.stderr)
+            value = _value(sub, rest)
+            if value is None:
                 return 1
-            label, value = rest
+            label = rest[0]
             vault_add(label, value, root)
             print(f"added {label!r}")
             return 0
 
         if sub == "rotate":
-            if len(rest) != 2:
-                print("usage: bot-bottle vault rotate <label> <new-value>", file=sys.stderr)
+            value = _value(sub, rest)
+            if value is None:
                 return 1
-            label, value = rest
+            label = rest[0]
             vault_rotate(label, value, root)
             print(f"rotated {label!r}")
             return 0
