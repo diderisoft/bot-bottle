@@ -111,6 +111,26 @@ class TestOrchestrator(unittest.TestCase):
         self.assertTrue(self.orch.reprovision_from_secret(rec.bottle_id, key))
         self.assertEqual({"A": "new-a", "B": "keep-b"}, self.orch.tokens_for(rec.bottle_id))
 
+    def test_update_agent_secrets_swaps_the_map_whole(self) -> None:
+        key = new_env_var_secret()
+        rec = self.orch.register_bottle(
+            "10.243.0.20", tokens={"A": "a1", "S": "s1", "T": "t1", "K": "keep"},
+            env_var_secret=key,
+        )
+        before = self.orch._tokens[rec.bottle_id]
+        self.assertTrue(self.orch.update_agent_secrets(
+            rec.bottle_id, {"A": "a2", "S": "s2", "T": ""}, key))
+        # A new map, not the old one changed key by key: a reader holding
+        # the old saw no half-renewed credential.
+        self.assertEqual({"A": "a1", "S": "s1", "T": "t1", "K": "keep"}, before)
+        self.assertEqual({"A": "a2", "S": "s2", "T": "", "K": "keep"},
+                         self.orch.tokens_for(rec.bottle_id))
+        self.orch._tokens.clear()
+        self.assertTrue(self.orch.reprovision_from_secret(rec.bottle_id, key))
+        self.assertEqual({"A": "a2", "S": "s2", "T": "", "K": "keep"},
+                         self.orch.tokens_for(rec.bottle_id))
+        self.assertFalse(self.orch.update_agent_secrets("ghost", {"A": "v"}, key))
+
     def test_update_agent_secret_unknown_bottle_is_false(self) -> None:
         self.assertFalse(
             self.orch.update_agent_secret("ghost", "A", "v", new_env_var_secret())

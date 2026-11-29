@@ -9,7 +9,7 @@ from typing import Any
 from unittest import mock
 
 from bot_bottle.credentials import (
-    CredentialProvider, Grant, KIND_TOKEN, MintedCredential,
+    CredentialProvider, Grant, KIND_AWS, KIND_TOKEN, MintedCredential,
 )
 from bot_bottle.control.hostctl.credential_renewer import (
     RENEW_BEFORE_FRACTION, MIN_RENEW_BEFORE,
@@ -201,11 +201,7 @@ class TestCredentialRenewerRenewAll(unittest.TestCase):
         renewer.add("b1", "reg1", "evsec",
                     [("tk", self._near_expiry_minted(), prov, {}, None, slots)])  # type: ignore[arg-type]
         renewer.renew_all()
-        self.assertEqual(len(pushed), 1)
-        reg, slot, val, _evsec = pushed[0]
-        self.assertEqual(slot, "EGRESS_TOKEN_0")
-        self.assertEqual(val, "new-tok")
-        self.assertEqual(reg, "reg1")
+        self.assertEqual([("reg1", {"EGRESS_TOKEN_0": "new-tok"}, "evsec")], pushed)
 
     def test_no_renew_when_not_expiring(self) -> None:
         renewer, pushed = _make_renewer()
@@ -230,8 +226,7 @@ class TestCredentialRenewerRenewAll(unittest.TestCase):
         ])
         renewer.renew_all()
         # good credential was pushed
-        self.assertEqual(len(pushed), 1)
-        self.assertEqual(pushed[0][1], "SLOT1")
+        self.assertEqual([("reg1", {"SLOT1": "tok2"}, "evsec")], pushed)
 
     def test_no_push_when_value_unchanged(self) -> None:
         renewer, pushed = _make_renewer()
@@ -252,9 +247,45 @@ class TestCredentialRenewerRenewAll(unittest.TestCase):
         renewer.add("b1", "reg1", "evsec",
                     [("tk", near, prov, {}, None, slots)])  # type: ignore[arg-type]
         renewer.renew_all()
-        self.assertEqual(len(pushed), 3)
-        slot_names = {p[1] for p in pushed}
-        self.assertEqual(slot_names, {"SLOT0", "SLOT1", "SLOT2"})
+        # One push, every slot in it.
+        self.assertEqual([("reg1", {"SLOT0": "t2", "SLOT1": "t2", "SLOT2": "t2"}, "evsec")],
+                         pushed)
+
+    def test_an_aws_credentials_parts_are_pushed_together(self) -> None:
+        # Apart, a request signed between two pushes would mix old and new.
+        renewer, pushed = _make_renewer()
+        old = MintedCredential(KIND_AWS, {"access_key_id": "A1", "secret_access_key": "S1",
+                                          "session_token": "T1"},
+                               NOW + timedelta(minutes=2), "fake")
+        fresh = MintedCredential(KIND_AWS, {"access_key_id": "A2", "secret_access_key": "S2",
+                                            "session_token": "T2"},
+                                 NOW + timedelta(hours=1), "fake")
+        prov = mock.Mock(source="assume-role")
+        prov.renew.return_value = fresh
+        slots = {"access_key_id": ("T0_AKID",), "secret_access_key": ("T0_SECRET",),
+                 "session_token": ("T0_SESSION",)}
+        renewer.add("b1", "reg1", "evsec", [("aws", old, prov, {}, None, slots)])  # type: ignore[arg-type]
+        renewer.renew_all()
+        self.assertEqual([("reg1", {"T0_AKID": "A2", "T0_SECRET": "S2", "T0_SESSION": "T2"},
+                           "evsec")], pushed)
+
+    def test_a_field_the_fresh_credential_lacks_is_cleared(self) -> None:
+        # Temporary keys renewed as long-term ones: the old session token
+        # kept would spoil every request.
+        renewer, pushed = _make_renewer()
+        old = MintedCredential(KIND_AWS, {"access_key_id": "A1", "secret_access_key": "S1",
+                                          "session_token": "T1"},
+                               NOW + timedelta(minutes=2), "fake")
+        fresh = MintedCredential(KIND_AWS, {"access_key_id": "A2", "secret_access_key": "S2"},
+                                 None, "fake")
+        prov = mock.Mock(source="profile")
+        prov.renew.return_value = fresh
+        slots = {"access_key_id": ("T0_AKID",), "secret_access_key": ("T0_SECRET",),
+                 "session_token": ("T0_SESSION",)}
+        renewer.add("b1", "reg1", "evsec", [("aws", old, prov, {}, None, slots)])  # type: ignore[arg-type]
+        renewer.renew_all()
+        self.assertEqual([("reg1", {"T0_AKID": "A2", "T0_SECRET": "S2", "T0_SESSION": ""},
+                           "evsec")], pushed)
 
     def test_audit_renewed_emitted(self) -> None:
         events: list[tuple[Any, ...]] = []
@@ -481,8 +512,8 @@ class TestReadablePush(unittest.TestCase):
         # Renew should complete; the egress push still happens.
         renewer.renew_all()
         # egress push still happened
-        self.assertEqual(len(pushed), 1)
-        self.assertEqual(pushed[0][1], "SLOT0")
+        self.assertEqual(1, len(pushed))
+        self.assertEqual(["SLOT0"], list(pushed[0][1]))
 
     def test_unchanged_value_does_not_trigger_readable_push(self) -> None:
         readable_calls: list[tuple[Any, ...]] = []

@@ -40,8 +40,10 @@ MIN_RENEW_BEFORE = timedelta(minutes=10)
 # Also renew if less than this fraction of original lifetime remains.
 RENEW_BEFORE_FRACTION = 0.20
 
-# (registry_id, slot, value, env_var_secret) → pushed, or raises.
-Push = Callable[[str, str, str, str], None]
+# (registry_id, {slot: value}, env_var_secret) → pushed together, or raises.
+# One credential's slots go at once: an AWS key, its secret and session token
+# updated apart would sign a request with some old and some new.
+Push = Callable[[str, "dict[str, str]", str], None]
 # (bottle_id, label, values) → pushed for agent_can_read credentials.
 ReadablePush = Callable[[str, str, "dict[str, str]"], None]
 
@@ -207,16 +209,19 @@ class CredentialRenewer:
         with self._renewing:
             fresh = ce.provider.renew(ce.label, entry.bottle_id, ce.cred,
                                       ce.settings, ce.secrets)
+        # A field the fresh credential no longer has is cleared, not kept: a
+        # session token left from temporary keys would spoil long-term ones.
         changed = {
-            field: fresh.values[field]
-            for field in fresh.values
-            if ce.cred.values.get(field) != fresh.values.get(field)
+            field: fresh.values.get(field, "")
+            for field in {*ce.cred.values, *fresh.values}
+            if ce.cred.values.get(field, "") != fresh.values.get(field, "")
         }
         if not changed:
             return
-        for field_name, new_value in changed.items():
-            for slot in ce.slots.get(field_name, ()):
-                self._push(entry.registry_id, slot, new_value, entry.env_var_secret)
+        slots = {slot: value for field_name, value in changed.items()
+                 for slot in ce.slots.get(field_name, ())}
+        if slots:
+            self._push(entry.registry_id, slots, entry.env_var_secret)
         if ce.label in entry.readable_labels and self._readable_push is not None:
             try:
                 self._readable_push(entry.bottle_id, ce.label, dict(fresh.values))
@@ -248,6 +253,16 @@ class CredentialRenewer:
             record(event_kind, bottle=entry.bottle_id, activation=entry.registry_id,
                    harness="credentials", **payload)
 
+def push_credentials(registry_id: str, values: "dict[str, str]", env_var_secret: str) -> None:
+    """The renewer's `Push`: give the orchestrator that registered
+    `registry_id` (the environment's) a credential's fresh slots at once.
+    Raises `OrchestratorClientError` naming it when it's missing,
+    unreachable, rejects, or doesn't know the bottle."""
+    from ..client import for_bottle  # pylint: disable=import-outside-toplevel
+    for_bottle(lambda client: client.update_agent_secrets(registry_id, values, env_var_secret),
+               what=f"bottle {registry_id}")
+
+
 async def credential_status(msg: Mapping[str, Any], running: Mapping[str, str],
                             bottles: Any) -> dict[str, Any]:
     """The console's `credential_status` (`remote_actions.QUERIES`): metadata
@@ -264,6 +279,6 @@ async def credential_status(msg: Mapping[str, Any], running: Mapping[str, str],
 
 
 __all__ = [
-    "CredentialRenewer", "ReadablePush", "credential_status",
+    "CredentialRenewer", "ReadablePush", "credential_status", "push_credentials",
     "RENEW_CHECK_SECONDS", "MIN_RENEW_BEFORE", "RENEW_BEFORE_FRACTION",
 ]

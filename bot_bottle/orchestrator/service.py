@@ -401,12 +401,22 @@ class OrchestratorCore:  # pylint: disable=too-many-public-methods
         """Replace one egress token of a known bottle: in memory and as one row
         re-encrypted under `env_var_secret`. False if unknown. For refreshing a
         short-lived host credential without a relaunch."""
+        return self.update_agent_secrets(bottle_id, {name: value}, env_var_secret)
+
+    def update_agent_secrets(
+        self, bottle_id: str, values: dict[str, str], env_var_secret: str,
+    ) -> bool:
+        """Replace several egress tokens of a known bottle at once: the parts
+        of one credential (an AWS key, its secret and session token), which a
+        request signed between two updates would get mixed. The token map is
+        swapped whole, so a reader sees all old or all new; the rows change in
+        one transaction. An empty value clears its token. False if unknown."""
         from .store.secret_store import encrypt_value
         if self.registry.get(bottle_id) is None:
             return False
-        self._tokens.setdefault(bottle_id, {})[name] = value
-        self.registry.store_agent_secret(
-            bottle_id, name, encrypt_value(env_var_secret, value))
+        self._tokens[bottle_id] = {**self._tokens.get(bottle_id, {}), **values}
+        self.registry.upsert_agent_secrets(
+            bottle_id, {k: encrypt_value(env_var_secret, v) for k, v in values.items()})
         return True
 
     # --- readable credentials (agent_can_read) ---
