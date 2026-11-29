@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import unittest
 from pathlib import Path
 
-import pytest
-
+from tests.unit._tmp_case import TmpCase
 
 # ---------------------------------------------------------------------------
 # helpers
@@ -27,13 +27,15 @@ def _policy_path(root: Path) -> Path:
 # ---------------------------------------------------------------------------
 
 
-class TestLoadPolicyEmpty:
-    def test_missing_file_returns_empty_policy(self, tmp_path: Path) -> None:
+class TestLoadPolicyEmpty(TmpCase):
+    def test_missing_file_returns_empty_policy(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import load_policy
         policy = load_policy(_root(tmp_path))
         assert policy.credentials == {}
 
-    def test_empty_yaml_returns_empty_policy(self, tmp_path: Path) -> None:
+    def test_empty_yaml_returns_empty_policy(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import load_policy
         root = _root(tmp_path)
         _policy_path(root).write_text("", encoding="utf-8")
@@ -46,8 +48,9 @@ class TestLoadPolicyEmpty:
 # ---------------------------------------------------------------------------
 
 
-class TestSaveLoadRoundtrip:
-    def test_roundtrip_single_entry(self, tmp_path: Path) -> None:
+class TestSaveLoadRoundtrip(TmpCase):
+    def test_roundtrip_single_entry(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import MinterPolicy, MinterPolicyEntry, load_policy, save_policy
         root = _root(tmp_path)
         entry = MinterPolicyEntry(
@@ -67,7 +70,8 @@ class TestSaveLoadRoundtrip:
         assert e.agent_can_read is False
         assert e.why == "FlyIO deploy"
 
-    def test_roundtrip_multiple_entries(self, tmp_path: Path) -> None:
+    def test_roundtrip_multiple_entries(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import MinterPolicy, MinterPolicyEntry, load_policy, save_policy
         root = _root(tmp_path)
         policy = MinterPolicy(credentials={
@@ -79,7 +83,8 @@ class TestSaveLoadRoundtrip:
         assert set(back.credentials) == {"tok-a", "tok-b"}
         assert back.credentials["tok-b"].allow_hosts == ["h2", "h3"]
 
-    def test_policy_file_is_0600(self, tmp_path: Path) -> None:
+    def test_policy_file_is_0600(self) -> None:
+        tmp_path = self.tmp_path
         import stat
         from bot_bottle.minter import MinterPolicy, save_policy
         root = _root(tmp_path)
@@ -87,7 +92,8 @@ class TestSaveLoadRoundtrip:
         mode = stat.S_IMODE(_policy_path(root).stat().st_mode)
         assert mode == 0o600
 
-    def test_roundtrip_with_settings(self, tmp_path: Path) -> None:
+    def test_roundtrip_with_settings(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import MinterPolicy, MinterPolicyEntry, load_policy, save_policy
         root = _root(tmp_path)
         entry = MinterPolicyEntry(
@@ -106,32 +112,35 @@ class TestSaveLoadRoundtrip:
 # ---------------------------------------------------------------------------
 
 
-class TestParseErrors:
-    def test_bad_label_raises(self, tmp_path: Path) -> None:
+class TestParseErrors(TmpCase):
+    def test_bad_label_raises(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import MinterError, load_policy
         root = _root(tmp_path)
         _policy_path(root).write_text(
             "credentials:\n  BAD_LABEL:\n    source: vault:x\n    allow_hosts: ['*']\n",
             encoding="utf-8")
-        with pytest.raises(MinterError, match="label"):
+        with self.assertRaisesRegex(MinterError, "label"):
             load_policy(root)
 
-    def test_missing_source_raises(self, tmp_path: Path) -> None:
+    def test_missing_source_raises(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import MinterError, load_policy
         root = _root(tmp_path)
         _policy_path(root).write_text(
             "credentials:\n  tok:\n    allow_hosts: ['*']\n",
             encoding="utf-8")
-        with pytest.raises(MinterError, match="source"):
+        with self.assertRaisesRegex(MinterError, "source"):
             load_policy(root)
 
-    def test_credentials_not_mapping_raises(self, tmp_path: Path) -> None:
+    def test_credentials_not_mapping_raises(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import MinterError, load_policy
         root = _root(tmp_path)
         _policy_path(root).write_text(
             "credentials: hello\n",
             encoding="utf-8")
-        with pytest.raises(MinterError, match="mapping"):
+        with self.assertRaisesRegex(MinterError, "mapping"):
             load_policy(root)
 
 
@@ -140,8 +149,9 @@ class TestParseErrors:
 # ---------------------------------------------------------------------------
 
 
-class TestAddDeleteEntry:
-    def test_add_entry(self, tmp_path: Path) -> None:
+class TestAddDeleteEntry(TmpCase):
+    def test_add_entry(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import add_entry, load_policy
         root = _root(tmp_path)
         add_entry("tok", "vault:tok", allow_hosts=["*"], root=root)
@@ -149,14 +159,16 @@ class TestAddDeleteEntry:
         assert "tok" in policy.credentials
         assert policy.credentials["tok"].source == "vault:tok"
 
-    def test_add_duplicate_raises(self, tmp_path: Path) -> None:
+    def test_add_duplicate_raises(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import MinterError, add_entry
         root = _root(tmp_path)
         add_entry("tok", "vault:tok", allow_hosts=["*"], root=root)
-        with pytest.raises(MinterError, match="already in policy"):
+        with self.assertRaisesRegex(MinterError, "already in policy"):
             add_entry("tok", "vault:tok2", allow_hosts=["*"], root=root)
 
-    def test_add_duplicate_with_overwrite(self, tmp_path: Path) -> None:
+    def test_add_duplicate_with_overwrite(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import add_entry, load_policy
         root = _root(tmp_path)
         add_entry("tok", "vault:old", allow_hosts=["*"], root=root)
@@ -164,13 +176,15 @@ class TestAddDeleteEntry:
         policy = load_policy(root)
         assert policy.credentials["tok"].source == "vault:new"
 
-    def test_add_bad_label_raises(self, tmp_path: Path) -> None:
+    def test_add_bad_label_raises(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import MinterError, add_entry
         root = _root(tmp_path)
-        with pytest.raises(MinterError, match="label must be"):
+        with self.assertRaisesRegex(MinterError, "label must be"):
             add_entry("BAD_LABEL", "vault:x", root=root)
 
-    def test_delete_entry(self, tmp_path: Path) -> None:
+    def test_delete_entry(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import add_entry, delete_entry, load_policy
         root = _root(tmp_path)
         add_entry("tok", "vault:tok", root=root)
@@ -178,10 +192,11 @@ class TestAddDeleteEntry:
         policy = load_policy(root)
         assert "tok" not in policy.credentials
 
-    def test_delete_missing_raises(self, tmp_path: Path) -> None:
+    def test_delete_missing_raises(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import MinterError, delete_entry
         root = _root(tmp_path)
-        with pytest.raises(MinterError, match="not found"):
+        with self.assertRaisesRegex(MinterError, "not found"):
             delete_entry("missing", root=root)
 
 
@@ -190,50 +205,48 @@ class TestAddDeleteEntry:
 # ---------------------------------------------------------------------------
 
 
-class TestResolveSource:
-    def test_unknown_scheme_raises(self, tmp_path: Path) -> None:
+class TestResolveSource(TmpCase):
+    def test_unknown_scheme_raises(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import MinterError, resolve_source
         root = _root(tmp_path)
-        with pytest.raises(MinterError, match="unknown scheme"):
+        with self.assertRaisesRegex(MinterError, "unknown scheme"):
             resolve_source("env:FOO", {}, root)
 
-    def test_vault_empty_label_raises(self, tmp_path: Path) -> None:
+    def test_vault_empty_label_raises(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import MinterError, resolve_source
         root = _root(tmp_path)
-        with pytest.raises(MinterError, match="vault label must not be empty"):
+        with self.assertRaisesRegex(MinterError, "vault label must not be empty"):
             resolve_source("vault:", {}, root)
 
-    def test_secret_empty_name_raises(self, tmp_path: Path) -> None:
+    def test_secret_empty_name_raises(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import MinterError, resolve_source
         root = _root(tmp_path)
-        with pytest.raises(MinterError, match="secret name must not be empty"):
+        with self.assertRaisesRegex(MinterError, "secret name must not be empty"):
             resolve_source("secret:", {}, root)
 
-    def test_secret_source_reads_secrets_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_secret_source_reads_secrets_file(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import resolve_source
         root = _root(tmp_path)
         secrets_file = root / "secrets"
         secrets_file.write_text("MY_TOK=abc123\n", encoding="utf-8")
         secrets_file.chmod(0o600)
-        monkeypatch.setattr("bot_bottle.minter._SECRET_PREFIX", "secret:")
-        # Monkeypatch host_secrets_path to return our test file.
-        import bot_bottle.minter as _minter
-        orig_resolve = _minter.resolve_source
-        # Test by calling the internal path directly.
-        from bot_bottle.secret_source import FileSecrets
-        store = FileSecrets(secrets_file)
-        val = store.get("MY_TOK")
-        assert val == "abc123"
+        self.patch("bot_bottle.paths.host_secrets_path", return_value=secrets_file)
+        self.assertEqual("abc123", resolve_source("secret:MY_TOK", {}, root))
 
-    def test_secret_source_missing_raises(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_secret_source_missing_raises(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import MinterError, resolve_source
         root = _root(tmp_path)
         secrets_file = root / "secrets"
         secrets_file.write_text("OTHER=val\n", encoding="utf-8")
         secrets_file.chmod(0o600)
         # Patch the host_secrets_path to our file.
-        monkeypatch.setattr("bot_bottle.paths.host_secrets_path", lambda: secrets_file)
-        with pytest.raises(MinterError, match="not found"):
+        self.patch("bot_bottle.paths.host_secrets_path", lambda: secrets_file)
+        with self.assertRaisesRegex(MinterError, "not found"):
             resolve_source("secret:MISSING", {}, root)
 
 
@@ -242,7 +255,7 @@ class TestResolveSource:
 # ---------------------------------------------------------------------------
 
 
-class TestHostAllowed:
+class TestHostAllowed(TmpCase):
     def _make_entry(self, allow_hosts: list[str]):
         from bot_bottle.minter import MinterPolicyEntry
         return MinterPolicyEntry(label="tok", source="vault:tok",
@@ -274,21 +287,23 @@ class TestHostAllowed:
 # ---------------------------------------------------------------------------
 
 
-class TestIssueCredential:
-    def test_missing_label_raises(self, tmp_path: Path) -> None:
+class TestIssueCredential(TmpCase):
+    def test_missing_label_raises(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import MinterError, issue_credential
         root = _root(tmp_path)
-        with pytest.raises(MinterError, match="not in the minter policy"):
+        with self.assertRaisesRegex(MinterError, "not in the minter policy"):
             issue_credential("missing", "some-host", root)
 
-    def test_unauthorized_host_raises(self, tmp_path: Path) -> None:
+    def test_unauthorized_host_raises(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.minter import MinterNotAuthorized, add_entry, issue_credential
         root = _root(tmp_path)
         add_entry("tok", "vault:tok", allow_hosts=["allowed-host"], root=root)
-        with pytest.raises(MinterNotAuthorized, match="not authorised"):
+        with self.assertRaisesRegex(MinterNotAuthorized, "not authorised"):
             issue_credential("tok", "other-host", root)
 
-    def test_policy_report_no_values(self, tmp_path: Path) -> None:
+    def test_policy_report_no_values(self) -> None:
         from bot_bottle.minter import MinterPolicy, MinterPolicyEntry, policy_report
         policy = MinterPolicy(credentials={
             "b-tok": MinterPolicyEntry(label="b-tok", source="vault:b", allow_hosts=["*"]),
@@ -310,7 +325,7 @@ class TestIssueCredential:
 # ---------------------------------------------------------------------------
 
 
-class TestToDict:
+class TestToDict(TmpCase):
     def test_policy_entry_to_dict(self) -> None:
         from bot_bottle.minter import MinterPolicyEntry
         entry = MinterPolicyEntry(
@@ -331,3 +346,7 @@ class TestToDict:
         d = policy.to_dict()
         assert "credentials" in d
         assert "tok" in d["credentials"]
+
+
+if __name__ == "__main__":
+    unittest.main()

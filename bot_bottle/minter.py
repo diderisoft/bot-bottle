@@ -35,7 +35,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .credentials import MintedCredential
 
 _LABEL_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 _VAULT_PREFIX = "vault:"
@@ -283,7 +286,7 @@ def issue_credential(
     label: str,
     requesting_host: str,
     root: Path | None = None,
-) -> "MintedCredential":
+) -> MintedCredential:
     """Issue the credential named `label` to `requesting_host`.
 
     Raises:
