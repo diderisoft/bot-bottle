@@ -104,6 +104,7 @@ def _merge_two_bottles_runtime(base: "ManifestBottle", override: "ManifestBottle
         preserve_container=_overlay_declared_bool(base, override, "preserve_container"),
         audit=_overlay_audit(base, override),
         resources=base.resources.overlay(override.resources),
+        credentials={**base.credentials, **override.credentials},  # per label, override wins
         forges=_union_forges(base, override),
         granted_forges=base.granted_forges | override.granted_forges,
         declared_forges=base.declared_forges | override.declared_forges,
@@ -317,6 +318,7 @@ def _fold_two_bottles(
         preserve_container=_overlay_declared_bool(earlier, later, "preserve_container"),
         audit=_overlay_audit(earlier, later),
         resources=earlier.resources.overlay(later.resources),
+        credentials={**earlier.credentials, **later.credentials},  # per label, later wins
         declared_fields=earlier.declared_fields | later.declared_fields,
     ), merged_repos_raw
 
@@ -382,6 +384,7 @@ def _merge_bottles(
         preserve_container=_overlay_declared_bool(parent, child, "preserve_container"),
         audit=_overlay_audit(parent, child),
         resources=parent.resources.overlay(child.resources),
+        credentials={**parent.credentials, **child.credentials},  # per label, child wins
         declared_fields=parent.declared_fields | child.declared_fields,
     )
 

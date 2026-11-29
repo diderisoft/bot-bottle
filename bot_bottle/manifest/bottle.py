@@ -21,7 +21,7 @@ from .git import (
     ManifestGitEntry, ManifestGitUser, parse_git_gate_actions, parse_git_gate_config,
     parse_git_gate_protect_default_branch, parse_git_gate_trailers,
 )
-from .schema import BOTTLE_KEYS, COPIED_FROM_KEY
+from .schema import BOTTLE_KEYS, COPIED_FROM_KEY, PROJECT_PREFIX
 
 __all__ = ["ManifestBottle"]
 
@@ -254,7 +254,10 @@ class ManifestBottle:
         resources = (ManifestResources.from_dict(name, d["resources"]) if "resources" in d
                      else ManifestResources())
 
-        credentials = parse_credentials_block(name, d.get("credentials"))
+        # A project's bottle (the repo's: `./<name>`) can't use the host's own
+        # sources, nor let its agent read a value (`project_definable`).
+        credentials = parse_credentials_block(
+            name, d.get("credentials"), project_bottle=name.startswith(PROJECT_PREFIX))
 
         # Collect @label refs in egress route auth for cross-validation.
         # bearer/token/header routes → route_cred_labels; aws-sigv4 routes →

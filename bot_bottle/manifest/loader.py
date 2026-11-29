@@ -10,6 +10,7 @@ from ..lib.log import warn
 from .bottle import ManifestBottle
 from .extends import resolve_bottles
 from .schema import (
+    PROJECT_PREFIX,
     entity_name_from_path,
     validate_bottle_frontmatter_keys,
 )
@@ -85,9 +86,6 @@ class BottleSource:
     project: bool
 
 
-# A project's bottles are named `./<name>`; a bare name is a host or built-in
-# bottle, so the two never shadow each other (PRD 0103).
-PROJECT_PREFIX = "./"
 # A project's default bottle: what `bot-bottle` uses there, and what
 # onboarding writes.
 PROJECT_BOTTLE = "main"
