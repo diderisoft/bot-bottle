@@ -70,6 +70,7 @@ def _plan(
         token_env_map={"EGRESS_TOKEN_0": "HOST_TOKEN"},
         canary="",
         canary_env="",
+        aws_placeholder_akid="",  # no aws-sigv4 route (PRD 0096)
     )
     return cast(MacosContainerBottlePlan, SimpleNamespace(
         spec=SimpleNamespace(image_policy=image_policy),

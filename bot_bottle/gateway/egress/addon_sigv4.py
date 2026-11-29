@@ -5,6 +5,7 @@ Extracted from addon.py to stay within the runtime module size ceiling.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -18,7 +19,7 @@ def apply_sigv4_resign(
     client_auth: str,
     result: "RoutePolicyResult",
     req_ctx: dict[str, object],
-    block_fn: "object",  # EgressAddon._block callable
+    block_fn: Callable[..., object],  # EgressAddon._block
 ) -> bool:
     """Re-sign the request with real AWS credentials after DLP/stripping.
 
@@ -32,7 +33,7 @@ def apply_sigv4_resign(
     from .sigv4 import SigV4Error, resign  # pylint: disable=import-outside-toplevel
 
     # `block_fn` has the signature _block(flow, reason, ctx, *, code, anomaly).
-    _block = block_fn  # type: ignore[assignment]
+    _block = block_fn
 
     # Defense-in-depth: verify the client used the placeholder AKID.
     if result.sigv4_placeholder and client_auth:

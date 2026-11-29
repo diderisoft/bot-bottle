@@ -19,8 +19,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
-from datetime import datetime, timezone
-from urllib.parse import quote, unquote, urlencode, parse_qsl
+from urllib.parse import parse_qsl, unquote
 
 
 class SigV4Error(Exception):
