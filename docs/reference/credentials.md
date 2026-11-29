@@ -70,7 +70,6 @@ load.
 | Source | Kinds | Settings | Project bottles | Lifetime |
 |---|---|---|---|---|
 | `secret` | `token`, `aws`, `ssh-key` | see below | allowed | doesn't expire |
-| `prompt` | `token` | `message` | allowed | doesn't expire |
 | `host_login` | `token` | `harness` (required) | host only | until the host login expires, renewed |
 | `file` | `ssh-key`, `token` | `private_key_path`, optional `public_key_path` (ssh-key), or `path` (token) | host only | doesn't expire |
 | `gitea_deploy_key` | `ssh-key` | `api_url`, `token`, `repo` (all required), `read_only` (default `true`) | allowed | until teardown, then revoked |
@@ -104,7 +103,6 @@ the secrets file as for any route ([secrets.md](secrets.md#route-tokens)).
 
 | Source | What minting does |
 |---|---|
-| `prompt` | reads a value typed at launch. Nothing asks for it yet ([Limits](#limits)). |
 | `host_login` | reads the harness's host login, as `login: host` does ([secrets.md](secrets.md#harness-logins)). A missing login fails the launch. |
 | `file` | reads the file. `~` is expanded. A token is the trimmed content. The public key defaults to the private key's path plus `.pub`, and is empty when that file is missing. |
 | `gitea_deploy_key` | makes an ed25519 key pair and registers the public half on `repo`, titled `bot-bottle:<bottle>:<label>`. Teardown deletes it. `token` is a Gitea token, usually `@label`. |
@@ -191,7 +189,7 @@ lifetime.
 | `RENEW_BEFORE_FRACTION` | 0.20 |
 
 A credential without an expiry is never renewed. So a running bottle keeps
-`secret`, `file`, `prompt`, `vault` and deploy-key values from launch.
+`secret`, `file`, `vault` and deploy-key values from launch.
 
 - A renewed credential's fields reach the orchestrator in one update,
   `POST /bottles/<id>/secrets`. The gateway never sees half an old credential
@@ -377,7 +375,6 @@ reported policy from a host that no longer is one.
 - **The vault is local.** Only bottles on the admin host can use
   `source: vault`, so `allow_hosts` only ever sees the admin host's own node
   id. No host can ask another host's minter yet.
-- **`source: prompt` is never asked.** It mints an empty token.
 - **Rotating a vault value doesn't reach running bottles.** A `vault`
   credential has no expiry, so it's never renewed.
 - **`agent_can_read` does nothing on `source: secret`.** Only minted
