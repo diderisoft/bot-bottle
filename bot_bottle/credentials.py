@@ -23,8 +23,8 @@ import logging
 import subprocess
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import ClassVar
 
@@ -663,6 +663,12 @@ def _this_host() -> str:
         return ""
 
 
+# How long a vault credential stands before it's read from the vault again.
+# The renewer renews 10 minutes before, so a rotated value reaches running
+# bottles within about 5 minutes.
+VAULT_RECHECK = timedelta(minutes=15)
+
+
 class _VaultProvider(CredentialProvider):
     """Issues a token stored in the admin host's encrypted vault via the minter.
 
@@ -694,9 +700,12 @@ class _VaultProvider(CredentialProvider):
         try:
             # The bottle is on this host, so this host is who asks: its node
             # id, never a name the manifest gives.
-            return issue_credential(vault_label, _this_host())
+            issued = issue_credential(vault_label, _this_host())
         except MinterError as exc:
             raise ValueError(f"credential {label!r}: minter: {exc}") from exc
+        # Read again before long: a vault value has no expiry of its own, and
+        # a rotation must reach the bottles using it.
+        return replace(issued, expires_at=datetime.now(timezone.utc) + VAULT_RECHECK)
 
     def describe(self, settings: Mapping[str, object]) -> Grant:
         vault_label = str(settings.get("label", ""))
@@ -704,7 +713,7 @@ class _VaultProvider(CredentialProvider):
             acts_as="",
             authority="minter",
             scope="",
-            lifetime="until rotated",
+            lifetime="until rotated (read again every few minutes)",
             starts_from=f"admin vault{f': {vault_label}' if vault_label else ''}",
         )
 
