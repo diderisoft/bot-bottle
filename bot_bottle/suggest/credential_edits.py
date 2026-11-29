@@ -16,6 +16,10 @@ from ..manifest.loader import BUILTIN_BOTTLES_DIR, PROJECT_BOTTLE, PROJECT_PREFI
 from .proposal import ProposalCredentialEdit
 
 LABEL_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+# Set by the edit's own fields, never by its settings: a setting named one of
+# these would quietly change what the summary shows (a `secret` that's really
+# a `file`, readable by the agent).
+_NOT_SETTINGS = frozenset({"source", "agent_can_read"})
 
 Dirs = list[tuple[Path, bool]]
 
@@ -64,6 +68,27 @@ def _cred_entry(edit: ProposalCredentialEdit) -> dict[str, Any]:
     return out
 
 
+def check(edit: ProposalCredentialEdit, path: Path, project: bool) -> None:
+    """Refuse an edit whose entry the bottle wouldn't accept (as the manifest
+    parses it: a project bottle can't use host-only sources or agent_can_read).
+    CredentialEditError."""
+    # pylint: disable=import-outside-toplevel
+    from ..manifest.credentials import ManifestCredential
+    if not LABEL_RE.match(edit.label):
+        raise CredentialEditError(
+            f"{edit.label!r} isn't a valid credential label "
+            "(lowercase letters, digits, hyphens, starting with a letter)")
+    if not edit.source:
+        raise CredentialEditError("credential source must be non-empty")
+    if clash := sorted(_NOT_SETTINGS & set(edit.settings)):
+        raise CredentialEditError(f"settings may not set {', '.join(clash)}")
+    try:
+        ManifestCredential.from_dict(edit.label, path.stem, _cred_entry(edit),
+                                     project_bottle=project)
+    except Exception as e:  # pylint: disable=broad-exception-caught  # ManifestError and kin
+        raise CredentialEditError(str(e)) from e
+
+
 def _edited_frontmatter(fm: dict[str, Any], edit: ProposalCredentialEdit) -> dict[str, Any]:
     """Return `fm` with `edit`'s credential added (existing label not overwritten)."""
     out = dict(fm)
@@ -88,7 +113,8 @@ def edited_text(edit: ProposalCredentialEdit, path: Path, *, exists: bool) -> st
 def diff(edit: ProposalCredentialEdit, dirs: Dirs) -> list[str]:
     """Unified diff for `edit`."""
     try:
-        path, _project = _target_path(edit, dirs)
+        path, project = _target_path(edit, dirs)
+        check(edit, path, project)
         exists = path.is_file()
         before = path.read_text(encoding="utf-8") if exists else ""
         after = edited_text(edit, path, exists=exists)
@@ -116,13 +142,8 @@ def accept(edit: ProposalCredentialEdit, dirs: Dirs) -> tuple[Path, bool]:
     # pylint: disable=import-outside-toplevel
     from ..approvals import trust_project_bottle
     from ..manifest.versions import record_or_warn
-    if not LABEL_RE.match(edit.label):
-        raise CredentialEditError(
-            f"{edit.label!r} isn't a valid credential label "
-            "(lowercase letters, digits, hyphens, starting with a letter)")
-    if not edit.source:
-        raise CredentialEditError("credential source must be non-empty")
     path, project = _target_path(edit, dirs)
+    check(edit, path, project)
     existed = path.is_file()
     text = edited_text(edit, path, exists=existed)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -145,6 +166,7 @@ def decided_line(edit: ProposalCredentialEdit, existed: bool) -> str:
 __all__ = [
     "CredentialEditError",
     "accept",
+    "check",
     "decided_line",
     "diff",
     "edited_text",

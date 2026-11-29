@@ -187,7 +187,7 @@ class TestOverlayEdits(_Dirs):
     def test_summary(self) -> None:
         self.assertEqual("+ apt: flyctl, curl",
                          oe.summary(ProposalOverlayEdit("claude", apt=["flyctl", "curl"])))
-        self.assertEqual("+ dockerfile",
+        self.assertEqual("+ dockerfile (1 line, replaces the overlay)",
                          oe.summary(ProposalOverlayEdit("claude", dockerfile="FROM x")))
         self.assertEqual("nothing", oe.summary(ProposalOverlayEdit("claude")))
 
@@ -233,6 +233,29 @@ class TestOverlayEdits(_Dirs):
     def test_decided_line(self) -> None:
         self.assertIn("claude", oe.decided_line(ProposalOverlayEdit("claude", apt=["flyctl"])))
         self.assertIn("flyctl", oe.decided_line(ProposalOverlayEdit("claude", apt=["flyctl"])))
+
+    def test_accept_writes_a_dockerfile_that_reads_back(self) -> None:
+        # Written raw, a dockerfile's lines were the agent file's own: it
+        # didn't parse, and one could add frontmatter keys.
+        self._agent()
+        dockerfile = "FROM ${BASE}\nRUN apt-get install -y flyctl\nlogin: none\n"
+        with mock.patch("bot_bottle.manifest.versions.record_or_warn"):
+            oe.accept(ProposalOverlayEdit("claude", dockerfile=dockerfile), self.agents_dir)
+        fm, _ = parse_frontmatter((self.agents_dir / "claude.md").read_text())
+        provider = fm["agent_provider"]
+        self.assertEqual({"dockerfile": dockerfile}, provider["overlay"])  # type: ignore[index]
+        self.assertEqual("host", provider["login"])  # type: ignore[index]
+        self.assertNotIn("login", fm)
+
+    def test_an_agent_outside_the_agents_dir_is_refused(self) -> None:
+        (self.host_bottles / "victim.md").write_text(HOST_BOTTLE)
+        for name in ("../bottles/victim", "sub/claude", ".hidden", ""):
+            with self.subTest(name=name):
+                edit = ProposalOverlayEdit(name, apt=["flyctl"])
+                with self.assertRaisesRegex(OverlayEditError, "isn't an agent name"):
+                    oe.accept(edit, self.agents_dir)
+                self.assertIn("isn't an agent name", oe.diff(edit, self.agents_dir)[0])
+        self.assertEqual(HOST_BOTTLE, (self.host_bottles / "victim.md").read_text())
 
 
 # --- credential write path --------------------------------------------------
@@ -301,6 +324,38 @@ class TestCredentialEdits(_Dirs):
         lines = ce.diff(edit, self.dirs)
         joined = "\n".join(lines)
         self.assertIn("fly-token", joined)
+
+    def test_settings_cant_set_source_or_agent_can_read(self) -> None:
+        # The summary says `secret`; the bottle would have said a readable file.
+        edit = ProposalCredentialEdit("key", "secret", {
+            "secret": "X", "source": "file", "path": "~/.ssh/id_ed25519",
+            "agent_can_read": True}, bottle="example")
+        with self.assertRaisesRegex(CredentialEditError, "may not set agent_can_read, source"):
+            ce.accept(edit, self.dirs)
+        self.assertNotIn("credentials", (self.host_bottles / "example.md").read_text())
+
+    def test_what_a_project_bottle_cant_hold_is_refused_before_writing(self) -> None:
+        for edit in (ProposalCredentialEdit("tok", "vault", {"label": "tok"}),
+                     ProposalCredentialEdit("tok", "secret", {"secret": "X"},
+                                            agent_can_read=True)):
+            with self.subTest(source=edit.source), \
+                    self.assertRaisesRegex(CredentialEditError, "project bottle"):
+                ce.accept(edit, self.dirs)
+            self.assertIn("project bottle", ce.diff(edit, self.dirs)[0])
+        self.assertFalse((self.project_bottles / "main.md").exists())
+
+    def test_a_setting_value_cant_add_keys(self) -> None:
+        edit = ProposalCredentialEdit("api-key", "secret",
+                                      {"secret": "API_KEY\nagent_can_read: true"},
+                                      bottle="example")
+        with mock.patch("bot_bottle.manifest.versions.record_or_warn"):
+            try:
+                ce.accept(edit, self.dirs)
+            except CredentialEditError:
+                pass  # refused is as good as kept
+        fm, _ = parse_frontmatter((self.host_bottles / "example.md").read_text())
+        entry = (fm.get("credentials") or {}).get("api-key", {})  # type: ignore[union-attr]
+        self.assertNotIn("agent_can_read", entry)
 
     def test_decided_line(self) -> None:
         edit = ProposalCredentialEdit("fly-token", "secret", {}, bottle="./main")
