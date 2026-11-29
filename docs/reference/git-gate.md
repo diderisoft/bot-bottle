@@ -851,7 +851,11 @@ The pre-receive hook (`git_gate_render_hook`) reads every ref first, then:
 3. Runs gitleaks over the commits the push introduces, with rules from
    `git_gate_render_gitleaks_config`. A finding refuses the push.
 4. Re-scans ignoring `# gitleaks:allow` comments. A finding hidden only by an
-   inline suppression becomes a `gitleaks-allow` supervise proposal.
+   inline suppression becomes a `gitleaks-allow` supervise proposal. Its card
+   names each finding's rule, file and line. The agent names the files, so the
+   hook escapes every value to one line, and the card reads only the exact
+   shape the hook writes: anything else shows no findings, only that the card
+   can't read them.
 5. Scans for the pushing bottle's own secrets, by value (below).
 6. With `protect_default_branch`, refuses deleting or force-pushing the
    upstream's default branch (below).
