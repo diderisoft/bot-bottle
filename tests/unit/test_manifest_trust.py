@@ -489,16 +489,6 @@ class CredentialGrants(unittest.TestCase):
         self.assertIn("my-login", cred_lines[0])
         self.assertIn("host login (codex)", cred_lines[0])
 
-    def test_prompt_credential_shows_asks_detail(self) -> None:
-        bottle = self._bottle({
-            "credentials": {"api-key": {"source": "prompt", "message": "Paste your key"}},
-        })
-        lines = trust.grants(bottle)
-        cred_lines = [l for l in lines if l.startswith("cred")]
-        self.assertEqual(1, len(cred_lines))
-        self.assertIn("api-key", cred_lines[0])
-        self.assertIn("asks: Paste your key", cred_lines[0])
-
     def test_secret_credential_does_not_add_cred_grant_line(self) -> None:
         bottle = self._bottle({
             "credentials": {"stored": {"source": "secret", "secret": "MY_API_KEY"}},

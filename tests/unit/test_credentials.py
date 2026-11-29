@@ -11,7 +11,7 @@ from bot_bottle.credentials import (
     KIND_TOKEN, KIND_AWS, KIND_SSH_KEY,
     KNOWN_KINDS, ENV_KINDS, AUTH_BEARER_KINDS, AUTH_AWS_KINDS, GIT_KEY_KINDS,
     Grant, MintedCredential, CredentialRegistry,
-    _AssumeRoleProvider, _SecretProvider, _PromptProvider,
+    _AssumeRoleProvider, _SecretProvider,
     _sts_assume_role, default_registry,
 )
 from bot_bottle.secret_source import MappingSecrets
@@ -106,37 +106,11 @@ class TestSecretProvider(unittest.TestCase):
         self.assertIn(KIND_SSH_KEY, self.provider.kinds)
 
 
-class TestPromptProvider(unittest.TestCase):
-    def setUp(self):
-        self.provider = _PromptProvider()
-
-    def test_mint_reads_prompt_key(self):
-        s = MappingSecrets({"__prompt__my-cred": "user-answer"})
-        cred = self.provider.mint("my-cred", "b", {"message": "Enter token"}, s)
-        self.assertEqual(cred.kind, KIND_TOKEN)
-        self.assertEqual(cred.values["token"], "user-answer")
-
-    def test_mint_absent_answer_is_empty(self):
-        s = MappingSecrets({})
-        cred = self.provider.mint("tok", "b", {}, s)
-        self.assertEqual(cred.values["token"], "")
-
-    def test_describe(self):
-        g = self.provider.describe({"message": "Enter your API key"})
-        self.assertIn("Enter your API key", g.starts_from)
-
-    def test_source_name(self):
-        self.assertEqual(self.provider.source, "prompt")
-
-    def test_kinds(self):
-        self.assertEqual(self.provider.kinds, (KIND_TOKEN,))
-
-
 class TestCredentialRegistry(unittest.TestCase):
     def test_built_ins_present(self):
         reg = CredentialRegistry(contrib_root=None)
         self.assertIsNotNone(reg.get("secret"))
-        self.assertIsNotNone(reg.get("prompt"))
+        self.assertIsNone(reg.get("prompt"))  # removed: nothing asked for its value
         self.assertIsNotNone(reg.get("assume_role"))
 
     def test_unknown_source_returns_none(self):
@@ -146,7 +120,7 @@ class TestCredentialRegistry(unittest.TestCase):
     def test_known_sources(self):
         reg = CredentialRegistry(contrib_root=None)
         self.assertIn("secret", reg.known_sources())
-        self.assertIn("prompt", reg.known_sources())
+        self.assertNotIn("prompt", reg.known_sources())
         self.assertIn("assume_role", reg.known_sources())
 
     def test_default_registry_singleton(self):

@@ -76,9 +76,8 @@ Rules:
   harnesses (claude, codex, pi) support overlay.
 - credential_edits: propose when the task needs a named credential persisted
   in a bottle (not just a one-time additions.credentials). `source: secret`
-  reads from the host secrets file (`settings: {secret: SECRET_NAME}`);
-  `source: prompt` asks the user at launch. `bottle` names the target; omit
-  to default to `./main`.
+  reads from the host secrets file (`settings: {secret: SECRET_NAME}`).
+  `bottle` names the target; omit to default to `./main`.
 - edits: propose when an existing bottle needs new routes, repos or env to
   support this task (the change persists for future runs of that bottle).
 - Prefer `source: vault` (`settings: {label: POLICY_LABEL}`) over `source:
