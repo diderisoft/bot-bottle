@@ -173,6 +173,10 @@ never enter the agent.
 - The agent sees placeholders, such as `ANTHROPIC_API_KEY=egress-placeholder`.
 - On inspected routes, the gateway also strips credentials the agent adds
   itself. A key the agent was handed can't act on an allowlisted host.
+- An `aws-sigv4` route gives the agent a placeholder AWS key and a random
+  secret. The gateway accepts only requests signed with that placeholder,
+  re-signs them with the real key after DLP, and redacts the real session
+  token from responses ([gateway.md](../reference/gateway.md#aws-sigv4-re-signing)).
 
 **Not covered:** values a bottle passes as env (`secret:` entries, and `?`
 and `${VAR}` inputs) are in the agent's env in plain text. git-gate refuses
@@ -343,6 +347,7 @@ exploits.
 | Egress proxy and allowlist | `bot_bottle/gateway/egress/addon.py` |
 | Route matching | `bot_bottle/gateway/egress/matching.py` |
 | Route policy and credential stripping | `bot_bottle/gateway/egress/request_pipeline.py` |
+| AWS SigV4 re-signing | `bot_bottle/gateway/egress/sigv4.py`, `addon_sigv4.py` |
 | Host mismatch check | `bot_bottle/gateway/egress/request_identity.py` |
 | DLP dispatch and canary check | `bot_bottle/gateway/egress/dlp.py` |
 | Token-pattern, known-secret and CRLF detectors | `bot_bottle/gateway/egress/dlp_detectors.py` |
