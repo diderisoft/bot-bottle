@@ -149,6 +149,35 @@ class TestDispatch(unittest.TestCase):
         self.assertEqual((200, {"updated": True}), (status, response))
         self.assertEqual({"A": "fresh", "B": "keep"}, self.orch.tokens_for(bottle_id))
 
+    def test_update_agent_secrets_at_once(self) -> None:
+        key = base64.urlsafe_b64encode(b"unit-test-key").rstrip(b"=").decode()
+        status, payload = dispatch(
+            self.orch, "POST", "/bottles", _body({
+                "source_ip": "10.243.0.22",
+                "tokens": {"A": "old", "S": "old", "T": "old", "B": "keep"},
+                "env_var_secret": key,
+            }),
+        )
+        bottle_id = payload["bottle_id"]
+        assert isinstance(bottle_id, str)
+        status, response = dispatch(
+            self.orch, "POST", f"/bottles/{bottle_id}/secrets",
+            _body({"values": {"A": "a", "S": "s", "T": ""}, "env_var_secret": key}),
+        )
+        self.assertEqual((200, {"updated": True}), (status, response))
+        self.assertEqual({"A": "a", "S": "s", "T": "", "B": "keep"},
+                         self.orch.tokens_for(bottle_id))
+        for body in ({"values": {}, "env_var_secret": key},
+                     {"values": {"": "v"}, "env_var_secret": key},
+                     {"values": {"A": "v"}}):
+            with self.subTest(body=body):
+                status, _ = dispatch(self.orch, "POST", f"/bottles/{bottle_id}/secrets",
+                                     _body(body))
+                self.assertEqual(400, status)
+        status, _ = dispatch(self.orch, "POST", "/bottles/ghost/secrets",
+                             _body({"values": {"A": "v"}, "env_var_secret": key}))
+        self.assertEqual(404, status)
+
     def test_update_agent_secret_validates_and_unknown_bottle(self) -> None:
         status, _ = dispatch(self.orch, "POST", "/bottles/b1/secret", b"not-json")
         self.assertEqual(400, status)
@@ -167,6 +196,14 @@ class TestDispatch(unittest.TestCase):
         status, _ = dispatch(
             self.orch, "POST", "/bottles/b1/secret",
             _body({"name": "A", "value": "v", "env_var_secret": "k"}),
+            role=ROLE_GATEWAY,
+        )
+        self.assertEqual(403, status)
+
+    def test_update_agent_secrets_is_cli_only(self) -> None:
+        status, _ = dispatch(
+            self.orch, "POST", "/bottles/b1/secrets",
+            _body({"values": {"A": "v"}, "env_var_secret": "k"}),
             role=ROLE_GATEWAY,
         )
         self.assertEqual(403, status)

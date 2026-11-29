@@ -94,6 +94,11 @@ class SecretBody(_StrictModel):
     env_var_secret: StrictStr
 
 
+class SecretsBody(_StrictModel):
+    values: dict[StrictStr, StrictStr]
+    env_var_secret: StrictStr
+
+
 class ReadableCredentialBody(_StrictModel):
     values: dict[StrictStr, StrictStr]
 
@@ -477,6 +482,19 @@ def create_app(
             _required(body.name, "name"),
             _required(body.value, "value"),
             _required(body.env_var_secret, "env_var_secret"),
+        ):
+            return {"updated": True}
+        raise HTTPException(404, "no such bottle")
+
+    @app.post("/bottles/{bottle_id}/secrets")
+    def update_secrets(bottle_id: str, body: SecretsBody) -> dict[str, object]:
+        # Replace several egress tokens of a running bottle at once (one
+        # credential's parts, renewed). An empty value clears its token.
+        # cli-only, as /secret.
+        if not body.values or not all(body.values):
+            raise HTTPException(400, "values (names to strings) is required")
+        if orch.update_agent_secrets(
+            bottle_id, dict(body.values), _required(body.env_var_secret, "env_var_secret"),
         ):
             return {"updated": True}
         raise HTTPException(404, "no such bottle")

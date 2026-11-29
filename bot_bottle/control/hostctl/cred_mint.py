@@ -346,7 +346,7 @@ def recredential_block(
     record: Any,
     backend: Any,
     cred_renewer: Any,
-    push: Callable[[str, str, str, str], None],
+    push: Callable[[str, dict[str, str], str], None],
     secrets_path: Path | None = None,
     *,
     registry: CredentialRegistry | None = None,
@@ -388,10 +388,10 @@ def recredential_block(
             minted_so_far[label] = minted
             if entry.kind == KIND_SSH_KEY:
                 _rewrite_cred_key_files(record.id, entry, minted)
-            for field_name, slot_list in entry.slots.items():
-                value = minted.values.get(field_name, "")
-                for slot in slot_list:
-                    push(adopted.registry_id, slot, value, env_var_secret)
+            slots = {slot: minted.values.get(field_name, "")
+                     for field_name, slot_list in entry.slots.items() for slot in slot_list}
+            if slots:  # at once: the credential's parts, never some old and some new
+                push(adopted.registry_id, slots, env_var_secret)
             cred_entries.append((entry.label, minted, provider, entry.settings,
                                  secrets, {k: tuple(v) for k, v in entry.slots.items()}))
         except Exception as e:  # pylint: disable=broad-exception-caught

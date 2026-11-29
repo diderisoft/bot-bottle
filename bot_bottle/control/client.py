@@ -207,6 +207,24 @@ class OrchestratorClient:
                 f"update_agent_secret {bottle_id}: HTTP {status}", status=status)
         return True
 
+    def update_agent_secrets(
+        self, bottle_id: str, values: dict[str, str], env_var_secret: str,
+    ) -> bool:
+        """Replace several egress tokens of a running bottle at once (`POST
+        /bottles/<id>/secrets`): a renewed credential's parts, so a request
+        never gets some old and some new. False for an unknown bottle."""
+        status, _ = self._request(
+            "POST",
+            f"/bottles/{bottle_id}/secrets",
+            {"values": values, "env_var_secret": env_var_secret},
+        )
+        if status == 404:
+            return False
+        if not 200 <= status < 300:
+            raise OrchestratorClientError(
+                f"update_agent_secrets {bottle_id}: HTTP {status}", status=status)
+        return True
+
     def push_readable_credential(
         self, bottle_id: str, label: str, values: dict[str, str],
     ) -> bool:

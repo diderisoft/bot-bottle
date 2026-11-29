@@ -195,6 +195,26 @@ class TestUpdateAgentSecret(unittest.TestCase):
                 self.c.update_agent_secret("b1", "A", "v", "key")
 
 
+class TestUpdateAgentSecrets(unittest.TestCase):
+    def setUp(self) -> None:
+        self.c = OrchestratorClient("http://orch:8080")
+
+    def test_success_posts_them_together(self) -> None:
+        with patch(_URLOPEN, return_value=_resp(200, {"updated": True})) as opened:
+            self.assertTrue(self.c.update_agent_secrets("b1", {"A": "a", "T": ""}, "key"))
+        request = opened.call_args.args[0]
+        self.assertTrue(request.full_url.endswith("/bottles/b1/secrets"))
+        self.assertEqual({"values": {"A": "a", "T": ""}, "env_var_secret": "key"},
+                         json.loads(request.data))
+
+    def test_unknown_bottle_is_false_and_other_status_raises(self) -> None:
+        with patch(_URLOPEN, side_effect=_http_error(404)):
+            self.assertFalse(self.c.update_agent_secrets("b1", {"A": "v"}, "key"))
+        with patch(_URLOPEN, side_effect=_http_error(400)), \
+                self.assertRaises(OrchestratorClientError):
+            self.c.update_agent_secrets("b1", {"A": "v"}, "key")
+
+
 class TestPushReadableCredential(unittest.TestCase):
     def setUp(self) -> None:
         self.c = OrchestratorClient("http://orch:8080")

@@ -40,7 +40,7 @@ from .audit_events import HostAudit, digest_content, digest_request, manifest_co
 from .cred_mint import (CredEntry, mint_cred_block, push_readable_credential, recredential,
                         recredential_block, start_cred_block)
 from .credential_refresh import CredentialRefresher
-from .credential_renewer import CredentialRenewer
+from .credential_renewer import CredentialRenewer, push_credentials
 from .sessions import ExitStatus, SessionManager, SessionRecord
 from .transcripts import TranscriptFollower, close_stale
 from .transcript_serve import masking_plan as masking
@@ -231,7 +231,7 @@ class BottleService:
         self.credentials = CredentialRefresher(_push_credential, audit=self.audit)
         # Keeps `credentials:` block minted values current; started by the daemon.
         self.cred_renewer = CredentialRenewer(
-            _push_credential, audit=self.audit, readable_push=push_readable_credential)
+            push_credentials, audit=self.audit, readable_push=push_readable_credential)
         self._lock = threading.Lock()
         sessions.register(SESSION_KIND, self._finish)
 
@@ -527,7 +527,7 @@ class BottleService:
                     self._adopted[record.id] = release
             self._refollow(backend, record)
             recredential(record, backend, self.credentials)
-            recredential_block(record, backend, self.cred_renewer, _push_credential,
+            recredential_block(record, backend, self.cred_renewer, push_credentials,
                                self._secrets_file)
         close_stale({r.id for r in self._sessions.records()}, self.audit)
 

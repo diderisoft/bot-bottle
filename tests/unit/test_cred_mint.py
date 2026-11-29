@@ -703,9 +703,9 @@ class TestRecredentialBlock(unittest.TestCase):
 
     def test_remints_pushes_each_slot_and_registers(self) -> None:
         renewer, push = self._run(_record(_entry()), _FakeMintProvider(token="fresh"))
+        # A credential's slots at once, never some old and some new.
         self.assertEqual(push.call_args_list, [
-            mock.call("reg-1", "EGRESS_TOKEN_0", "fresh", "evsec"),
-            mock.call("reg-1", "EGRESS_TOKEN_1", "fresh", "evsec"),
+            mock.call("reg-1", {"EGRESS_TOKEN_0": "fresh", "EGRESS_TOKEN_1": "fresh"}, "evsec"),
         ])
         renewer.add.assert_called_once()
         bottle_id, registry_id, evsec, entries = renewer.add.call_args.args

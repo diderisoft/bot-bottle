@@ -290,6 +290,28 @@ class RegistryStore(DbStore):
             )
         self._chmod()
 
+    def upsert_agent_secrets(
+        self,
+        bottle_id: str,
+        encrypted_values: dict[str, str],
+        secret_type: str = "injected_env_var",
+    ) -> None:
+        """Upsert several encrypted rows for `bottle_id` in one transaction,
+        leaving the others."""
+        with self._connection() as conn:
+            for key, encrypted_value in encrypted_values.items():
+                conn.execute(
+                    "DELETE FROM bottled_agent_secrets "
+                    "WHERE bottled_agent_id = ? AND key = ? AND type = ?",
+                    (bottle_id, key, secret_type),
+                )
+                conn.execute(
+                    "INSERT INTO bottled_agent_secrets "
+                    "(bottled_agent_id, key, value, type) VALUES (?, ?, ?, ?)",
+                    (bottle_id, key, encrypted_value, secret_type),
+                )
+        self._chmod()
+
     def store_agent_secret(
         self,
         bottle_id: str,
