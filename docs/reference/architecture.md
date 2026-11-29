@@ -36,7 +36,7 @@ Each host runs one **host controller**, one **orchestrator** and one
 | Component | Runs as | Owns | Code |
 |---|---|---|---|
 | CLI | the user, on the host | prompts, pickers, secrets from the env. It talks only to the host controller | [`cli/`](../../bot_bottle/cli/) |
-| Host controller | per-host daemon, as the user | launch, teardown, listing, tmux sessions, attach, the audit journal, the firehose, remote access, the host database `bot-bottle.db` | [`control/hostctl/`](../../bot_bottle/control/hostctl/) |
+| Host controller | per-host daemon, as the user | launch, teardown, listing, tmux sessions, attach, minting and renewing [`credentials:`](credentials.md) credentials, the audit journal, the firehose, remote access, the host database `bot-bottle.db` | [`control/hostctl/`](../../bot_bottle/control/hostctl/) |
 | Backend | library inside the host controller | building images and starting the agent and infra in containers or microVMs | [`backend/`](../../bot_bottle/backend/) |
 | Orchestrator | per-host service in a container or microVM | the bottle registry, egress tokens (encrypted at rest), the supervise queue, the control-plane signing key. It is the only opener of its own database, `registry.db` | [`orchestrator/`](../../bot_bottle/orchestrator/) |
 | Gateway | per-host service in a container or microVM | the egress proxy, git-gate, the supervise MCP server, the mitmproxy CA | [`gateway/`](../../bot_bottle/gateway/) |
@@ -113,7 +113,8 @@ probed agent.
    `LaunchRequest` to the host controller.
 2. **Host controller** starts a launch job. The backend `prepare`s a plan: it
    validates the manifest and builds the egress, git-gate, supervise, env and
-   workspace plans.
+   workspace plans. The host controller then mints the bottle's
+   [`credentials:`](credentials.md) block into the plan.
 3. **Backend** builds or loads the agent image and ensures the infra pair is
    up.
 4. **Registration.** The launcher mints any git-gate deploy keys. It registers
@@ -178,8 +179,10 @@ Where each kind of state lives, and what owns it.
 | The audit index | `~/.bot-bottle/db/index.db`, rebuilt from the journal ([below](#databases)) | host controller |
 | Daily backups of `bot-bottle.db` | `~/.bot-bottle/db/backups/`, mode 0700, files 0600 ([checks and backups](host-controller.md#checks-and-backups)) | host controller |
 | Registry, supervise queue, encrypted egress secrets, canary events | `registry.db` ([below](#databases)) | orchestrator |
+| Current values of `agent_can_read` credentials | the orchestrator's memory, dropped when the bottle deregisters | orchestrator |
 | What infra bring-up recorded: the environment's orchestrator (backend and host URL), each backend's infra settings, docker's subnet and ports | `bot-bottle.db`'s `infra_state`, written by each bring-up | host controller |
 | Host secrets: route tokens, logins, model keys, forge tokens, `secret:NAME` values | `~/.bot-bottle/secrets`, mode 0600 ([secrets.md](secrets.md)) | user, and bot-bottle's own writes |
+| An admin host's vault, its age key pair and the minter policy | `~/.bot-bottle/vault.age`, `age_key`, `age_key.pub` and `minter.yml` ([credentials.md](credentials.md)) | user: `bot-bottle vault` writes the vault and key, `minter.yml` is edited by hand |
 | Signing keys | `~/.bot-bottle/<key file>`, mode 0600, pushed to the key holder | host |
 | Gateway CA | `~/.bot-bottle/gateway-ca/`, mounted at mitmproxy's confdir (firecracker: `~/.bot-bottle/infra/gateway-ca/`, pushed into the gateway VM) | gateway |
 | Audit journal | `~/.bot-bottle/audit/` | host controller |
@@ -203,7 +206,7 @@ Each database has one job and one writer
 
 | Database | Holds | Writer | Where |
 |---|---|---|---|
-| `bot-bottle.db` | the host's own state: settings (`bot_bottle_config`), forge connections (`forge_connections`, `forge_users`), trust records (`trust_records`), the console pairing and its link's state (`pairing`, `console_link`), trusted audit passkeys (`audit_passkeys`), bottled agents (`bottled_agents`) and their tmux sessions (`sessions`), each one's manifest versions and what it launched with (`run_manifest_versions`, `run_manifest_launches`), the remembered agent (`agent_prefs`), transcript copies' offsets (`transcript_runs`, `transcript_files`), snapshots (`snapshots`), isolation passes (`isolation_passes`), what infra bring-up recorded (`infra_state`), Firecracker workspace disks' owners (`workspace_disks`), what re-provisioning a bottle's git-gate needs (`git_gate_upstreams`, `git_gate_live_grants`, `git_gate_trailers`), the audit forwarder's and console push's cursors (`audit_forward_cursor`, `audit_push_cursors`, `audit_push_runs`), a library conflict pending on the console (`library_conflict`), the project checkouts the console lists (`project_checkouts`) and the console's project launches in their worktrees (`project_launches`) | host controller | `~/.bot-bottle/db/` |
+| `bot-bottle.db` | the host's own state: settings (`bot_bottle_config`), forge connections (`forge_connections`, `forge_users`, `forge_keys`), trust records (`trust_records`), the console pairing and its link's state (`pairing`, `console_link`), trusted audit passkeys (`audit_passkeys`), bottled agents (`bottled_agents`) and their tmux sessions (`sessions`), each one's manifest versions and what it launched with (`run_manifest_versions`, `run_manifest_launches`), the remembered agent (`agent_prefs`), transcript copies' offsets (`transcript_runs`, `transcript_files`), snapshots (`snapshots`), isolation passes (`isolation_passes`), what infra bring-up recorded (`infra_state`), Firecracker workspace disks' owners (`workspace_disks`), what re-provisioning a bottle's git-gate needs (`git_gate_upstreams`, `git_gate_live_grants`, `git_gate_trailers`), the audit forwarder's and console push's cursors (`audit_forward_cursor`, `audit_push_cursors`, `audit_push_runs`), a library conflict pending on the console (`library_conflict`), library files held back from sync (`library_held`), the project checkouts the console lists (`project_checkouts`) and the console's project launches in their worktrees (`project_launches`) | host controller | `~/.bot-bottle/db/` |
 | `index.db` | indexes derived from logs: the audit index (`audit_events`, `audit_index_cursor`) | host controller | `~/.bot-bottle/db/` |
 | `registry.db` | the orchestrator's working state: the bottle registry, encrypted egress secrets, the supervise queue and its answers, canary events | orchestrator | docker: `~/.bot-bottle/registry/` (0700), the orchestrator's only mount. macOS: a container volume. Firecracker: the orchestrator VM's `/dev/vdb` volume, `~/.bot-bottle/infra/registry.ext4` |
 
@@ -252,6 +255,7 @@ Each database has one job and one writer
 |---|---|
 | `forge_connections` | a forge's kind, URL, SSH address and pinned host key |
 | `forge_users` | a user on it: its token's secret name (`secret:NAME`), the default flag, and GitHub's `app` and `transport` |
+| `forge_keys` | a plain SSH server's keys: per repo path, or its default, the key file's path and fingerprint, never the key |
 
 - Only `forge connect`, the console's connect and `forge remove` change them,
   through the host controller.
@@ -313,6 +317,7 @@ design repo).
 |---|---|
 | [`manifest/`](../../bot_bottle/manifest/) | loads agent and bottle Markdown files, resolves `extends:`, seals the bottle, project bottle and agent trust |
 | [`agent_provider.py`](../../bot_bottle/agent_provider.py), [`contrib/`](../../bot_bottle/contrib/) | per-harness image, command, auth and egress routes |
+| [`credentials.py`](../../bot_bottle/credentials.py), [`control/hostctl/cred_mint.py`](../../bot_bottle/control/hostctl/cred_mint.py), [`admin_host.py`](../../bot_bottle/admin_host.py), [`minter.py`](../../bot_bottle/minter.py) | the `credentials:` block's sources, minting at launch, an admin host's vault and minter |
 | [`egress/`](../../bot_bottle/egress/), [`git_gate/`](../../bot_bottle/git_gate/), [`supervisor/`](../../bot_bottle/supervisor/) | host-side plans for each gateway service, built from the sealed bottle |
 | [`backend/base.py`](../../bot_bottle/backend/base.py) | `BottleBackend`: `prepare` → `launch` → `provision` → teardown |
 | [`backend/launch_common.py`](../../bot_bottle/backend/launch_common.py), [`provision_gateway.py`](../../bot_bottle/backend/provision_gateway.py), [`gateway_attach.py`](../../bot_bottle/backend/gateway_attach.py) | launch steps every backend shares |

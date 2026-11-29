@@ -63,9 +63,25 @@ Its forge connection decides how git-gate reaches it
 | `ssh` | a key file this host holds for the server ([SSH servers](#ssh-servers)) |
 
 A bottle file with a repo written out in long form, with its own `url`, `key`
-and `host_key`, fails to load, whatever its key: `gitea`, `github`, `ssh`, or
-the old `static` key file. The error lists each such repo, the grant it
-becomes and the commands that connect it ([Migrating](#migrating-from-the-old-format)).
+and `host_key`, fails to load when its key is a key block: `gitea`, `github`,
+`ssh`, or the old `static` key file. The error lists each such repo, the grant
+it becomes and the commands that connect it ([Migrating](#migrating-from-the-old-format)).
+
+The one long form that loads names its key as a credential:
+
+```yaml
+credentials:
+  deploy-key: {source: file, private_key_path: ~/.ssh/app_deploy}
+git_gate:
+  repos:
+    app:
+      url: ssh://git@git.example.com/acme/app.git
+      key: "@deploy-key"
+```
+
+The key is an `ssh-key` [credential](credentials.md) from the bottle's
+`credentials:` block, minted at launch and written into the gate as a key
+file. The trust prompt names the credential.
 The long form is only what a grant expands into after loading
 (`manifest/git.py`, [How a grant loads](#how-a-grant-loads)).
 
@@ -900,8 +916,9 @@ It matches by value, so it catches secrets gitleaks has no rule for.
 ## Migrating from the old format
 
 A bottle whose repos are written in long form, with their own `url`, `key`
-and `host_key`, no longer loads, whatever the key. Its error lists each such
-repo and shows the replacement (`manifest/legacy_git_gate.py`). The library's
+and `host_key`, no longer loads, unless the `key` is an `"@label"` reference
+to an `ssh-key` [credential](credentials.md). Its error lists each such repo
+and shows the replacement (`manifest/legacy_git_gate.py`). The library's
 parse check (a hand edit on a host, a save in the console) refuses it the
 same way.
 

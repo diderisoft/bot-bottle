@@ -13,12 +13,13 @@ You need git, tmux 3.1+ and one of these:
 
 | Host | Backend | Also needs |
 |---|---|---|
-| Linux with KVM | firecracker | the [`firecracker`](https://github.com/firecracker-microvm/firecracker/releases) binary |
+| Linux with KVM | firecracker | the [`firecracker`](https://github.com/firecracker-microvm/firecracker/releases) binary, which the installer downloads when it's missing |
 | Apple silicon Mac | macos-container | Apple's [`container`](https://github.com/apple/container) CLI |
 | anything else | docker | Docker. Weaker: the agent shares your kernel. |
 
-The installer sets up the host and creates an agent for each harness you're
-logged in to (Claude Code, Codex or pi). It asks before the one step that
+The installer sets up the host. Claude Code and Codex are built-in agents,
+offered once their CLI is installed and logged in. The installer writes a pi
+agent when pi is set up. It asks before the one step that
 needs `sudo`. It ends by telling you what, if anything, is left to do.
 
 More: [install.md](reference/install.md). To remove it, run
@@ -73,6 +74,8 @@ to one repo, and calls one API with a token the agent never sees.
 ---
 extends: basic
 git_gate:
+  forges:
+    github.com: { kind: github }
   repos:
     - github.com/you/app:write
 egress:

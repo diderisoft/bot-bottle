@@ -39,17 +39,19 @@ the key holder can mint one.
 |---|---|
 | **Auth** | The token goes in `x-bot-bottle-orchestrator-auth` (`ORCHESTRATOR_AUTH_HEADER`). Missing or invalid gets 401. A valid token with the wrong role gets 403. |
 | **Limits** | Request bodies are at most 1 MiB (`MAX_BODY_BYTES`) and must arrive within 10 s (`REQUEST_BODY_TIMEOUT_SECONDS`). Unknown body fields are ignored. |
-| **Roles** | Every route is `cli`-only except `GET /health` (no auth) and the three gateway routes below. |
+| **Roles** | Every route is `cli`-only except `GET /health` and `GET /version` (no auth) and the gateway routes below. |
 
 | Route | Role | Does |
 |---|---|---|
 | `GET /health` | none | liveness |
+| `GET /version` | none | `version`, `commit`, `protocol`, and the infra `images` it runs |
 | `GET /gateway` | `cli` | the gateway's status |
 | `GET /bottles` | `cli` | the registry (secrets redacted) |
 | `POST /bottles` | `cli` | register a bottle: `source_ip`, `metadata`, `policy`, `tokens`, `env_var_secret`. Returns `bottle_id`, `identity_token`. |
 | `PUT /bottles/{id}/policy` | `cli` | replace a bottle's egress policy |
 | `POST /bottles/{id}/reprovision_gateway` | `cli` | re-push a bottle's gateway state |
 | `POST /bottles/{id}/secret` | `cli` | update one egress secret |
+| `PUT /bottles/{id}/readable-credential/{label}` | `cli` | store the current values of an `agent_can_read` credential, for the gateway to serve the agent |
 | `DELETE /bottles/{id}` | `cli` | deregister |
 | `POST /reconcile` | `cli` | reap rows for bottles that aren't running (`grace_seconds`, default 120). 503 if the live set is unknown. |
 | `POST /attribute` | `cli` | the `bottle_id` for a `source_ip` and `identity_token`. 403 if neither matches. |
@@ -58,6 +60,12 @@ the key holder can mint one.
 | `POST /resolve` | `gateway`, `cli` | resolve a source IP and identity token to a bottle's policy and tokens |
 | `POST /supervise/propose` | `gateway`, `cli` | file a proposal |
 | `POST /supervise/poll` | `gateway`, `cli` | wait for a decision |
+| `POST /credentials/fetch` | `gateway`, `cli` | an `agent_can_read` credential's values for an attributed `source_ip`, `identity_token` and `label`. 404 when it isn't readable. |
+| `POST /canary/events` | `gateway`, `cli` | record a fired canary for an attributed bottle. 403 if unattributed. |
+| `GET /canary/events` | `cli` | unresolved canary events |
+| `POST /canary/events/{id}/resolve` | `cli` | resolve one (`bottle_slug`, `action`, `notes`) |
+| `POST /audit/events` | `gateway`, `cli` | journal a gateway component's audit event |
+| `POST /firehose` | `gateway`, `cli` | pass a batch of request records to the host controller |
 | `POST /launches` | `cli` | relay a launch to the host controller. Returns `{"job"}`. |
 | `GET /launches/{job}` | `cli` | the launch job's state |
 | `GET /launches/{job}/events` | `cli` | the job's events (NDJSON stream) |
