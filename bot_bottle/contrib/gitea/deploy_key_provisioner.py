@@ -77,6 +77,36 @@ class GiteaDeployKeyProvisioner(DeployKeyProvisioner):
                 f"`bot-bottle forge connect {self._api_url}`, or from the host's Forges "
                 f"page in the console")
 
+    def delete_titled(self, owner_repo: str, title: str) -> int:
+        """Delete every deploy key titled exactly `title`; how many. bot-bottle
+        titles its keys `bot-bottle:<bottle>:<label>`, so this is one bottle's
+        own key for one credential, from before its host controller restarted."""
+        owner, repo = split_owner_repo(owner_repo)
+        found: list[str] = []
+        page = 1
+        while True:
+            url = f"{self._api_url}/api/v1/repos/{owner}/{repo}/keys?limit=50&page={page}"
+            req = urllib.request.Request(url, headers={"Authorization": f"token {self._token}"})
+            try:
+                with urllib.request.urlopen(req, timeout=_API_TIMEOUT_SECS) as resp:
+                    keys = json.loads(resp.read())
+            except urllib.error.HTTPError as exc:
+                if exc.code in (401, 403):
+                    raise ForgeTokenRefusedError(self._refused(exc.code)) from exc
+                raise RuntimeError(f"failed to list deploy keys for {owner_repo}: "
+                                   f"HTTP {exc.code} — {read_error_body(exc)}") from exc
+            except urllib.error.URLError as exc:
+                raise RuntimeError(
+                    f"failed to list deploy keys for {owner_repo}: {exc.reason}") from exc
+            if not isinstance(keys, list) or not keys:
+                break
+            found += [str(k["id"]) for k in keys
+                      if isinstance(k, dict) and k.get("title") == title and "id" in k]
+            page += 1
+        for key_id in found:
+            self.delete(owner_repo, key_id)
+        return len(found)
+
     def delete(self, owner_repo: str, key_id: str) -> None:
         """Delete the deploy key; 404 is success. Other errors raise
         RuntimeError."""

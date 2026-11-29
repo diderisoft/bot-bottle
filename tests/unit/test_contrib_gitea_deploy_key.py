@@ -44,6 +44,26 @@ def _http_error(code: int, body: str = "") -> urllib.error.HTTPError:
     )
 
 
+class TestDeleteTitled(unittest.TestCase):
+    def test_deletes_only_keys_of_that_title_across_pages(self) -> None:
+        pages = [[{"id": 1, "title": "bot-bottle:b:dk"}, {"id": 2, "title": "other"}],
+                 [{"id": 3, "title": "bot-bottle:b:dk"}], []]
+        calls: list[tuple[str, str]] = []
+
+        def fake(req, timeout=None):  # type: ignore[no-untyped-def]
+            calls.append((req.get_method(), req.full_url))
+            if req.get_method() == "GET":
+                return _urlopen_response(pages.pop(0))  # type: ignore[arg-type]
+            return _urlopen_response({})
+
+        with patch("bot_bottle.contrib.gitea.deploy_key_provisioner.urllib.request.urlopen",
+                   side_effect=fake):
+            self.assertEqual(2, _provisioner().delete_titled("o/r", "bot-bottle:b:dk"))
+        deleted = [url for method, url in calls if method == "DELETE"]
+        self.assertEqual(["https://gitea.example.com/api/v1/repos/o/r/keys/1",
+                          "https://gitea.example.com/api/v1/repos/o/r/keys/3"], deleted)
+
+
 class TestCreate(unittest.TestCase):
     def test_create_calls_ssh_keygen_and_posts_to_api(self):
         provisioner = _provisioner()

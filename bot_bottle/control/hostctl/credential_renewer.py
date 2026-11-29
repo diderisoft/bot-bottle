@@ -176,6 +176,8 @@ class CredentialRenewer:
             return []
         out = []
         for ce in entry.creds.values():
+            if ce.provider.source == "secret":
+                continue  # kept as another's base, not minted
             out.append({
                 "label": ce.label,
                 "kind": ce.cred.kind,
@@ -206,9 +208,11 @@ class CredentialRenewer:
 
     def _renew_one(self, entry: _BottleEntry, ce: _CredEntry) -> None:
         """Renew one credential and push changed values."""
+        # The bottle's other credentials, as at launch: an assume_role's base.
+        others = {label: other.cred for label, other in entry.creds.items()}
         with self._renewing:
             fresh = ce.provider.renew(ce.label, entry.bottle_id, ce.cred,
-                                      ce.settings, ce.secrets)
+                                      ce.settings, ce.secrets, minted_creds=others)
         # A field the fresh credential no longer has is cleared, not kept: a
         # session token left from temporary keys would spoil long-term ones.
         changed = {

@@ -120,6 +120,8 @@ def mint_cred_block(
     cred_entries: list[CredEntry] = []
 
     sorted_labels = _topo_sort({lbl: c.settings for lbl, c in credentials.items()})
+    referenced = {parse_cred_label(v) for c in credentials.values() for v in c.settings.values()
+                  if isinstance(v, str) and is_cred_ref(v)}
     for label in sorted_labels:
         cred = credentials[label]
         if cred.source == "secret" and cred.kind != KIND_SSH_KEY:
@@ -132,6 +134,15 @@ def mint_cred_block(
                 token_ref = cred_token_ref(label, cred)
                 _write_aws_subfield_refs(minted_values, token_ref,
                                          resolved_all_fields.get(label, {}))
+            # Another credential may name it as its base (`@label`): at launch
+            # and at each renewal, as a minted one would be.
+            as_minted = MintedCredential(cred.kind, dict(resolved_all_fields.get(label, {})),
+                                         None, f"secret:{label}")
+            minted_so_far[label] = as_minted
+            secret_provider = reg.get("secret")
+            if label in referenced and secret_provider is not None:
+                cred_entries.append((label, as_minted, secret_provider, cred.settings,
+                                     renewal_secrets, {}))
             if cred.agent_can_read:  # not minted, but readable as any other
                 readable[label] = dict(resolved_all_fields.get(label, {}))
                 log.warn(f"credential {label!r}: agent_can_read is set; "
@@ -382,6 +393,8 @@ def recredential_block(
     entries_by_label = {e.label: e for e in adopted.cred_block.entries}
     sorted_labels = _topo_sort({lbl: e.settings for lbl, e in entries_by_label.items()})
     minted_so_far: dict[str, MintedCredential] = {}
+    resolved_tokens: dict[str, str] = {}
+    resolved_all_fields: dict[str, dict[str, str]] = {}
     readable: set[str] = set()
     for label in sorted_labels:
         entry = entries_by_label[label]
@@ -391,12 +404,17 @@ def recredential_block(
                      f"unknown source {entry.source!r}; skipping re-mint")
             continue
         try:
-            # A `secret` takes its kind from its settings, as at launch.
-            settings = ({**entry.settings, "kind": entry.kind} if entry.source == "secret"
-                        else entry.settings)
+            # `@label` settings resolved as at launch; a `secret` takes its
+            # kind from its settings.
+            settings = _resolve_settings(entry.settings, resolved_tokens, resolved_all_fields)
+            if entry.source == "secret":
+                settings = {**settings, "kind": entry.kind}
             minted = provider.mint(entry.label, record.id, settings, secrets,
                                    minted_creds=minted_so_far)
             minted_so_far[label] = minted
+            resolved_all_fields[label] = dict(minted.values)
+            if entry.kind == KIND_TOKEN:
+                resolved_tokens[label] = minted.values.get("token", "")
             if entry.kind == KIND_SSH_KEY:
                 _rewrite_cred_key_files(record.id, entry, minted)
             slots = {slot: minted.values.get(field_name, "")
@@ -411,7 +429,7 @@ def recredential_block(
                 except Exception as e:  # pylint: disable=broad-exception-caught  # renewal pushes again
                     log.warn(f"bottle {record.id}: couldn't push readable credential "
                              f"{entry.label!r}: {e}")
-            cred_entries.append((entry.label, minted, provider, entry.settings,
+            cred_entries.append((entry.label, minted, provider, settings,
                                  secrets, {k: tuple(v) for k, v in entry.slots.items()}))
         except Exception as e:  # pylint: disable=broad-exception-caught
             log.warn(f"bottle {record.id}: couldn't re-mint credential {entry.label!r}: {e}")

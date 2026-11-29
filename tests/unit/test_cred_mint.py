@@ -145,6 +145,26 @@ class TestMintCredBlock(unittest.TestCase):
                     plan.egress_plan, token_env_map=token_env_map))
         return plan
 
+    def test_assume_role_uses_a_secret_base(self) -> None:
+        # The base wasn't in the minted set, so the role was assumed as the
+        # host's own AWS identity instead.
+        from bot_bottle.control.hostctl.cred_mint import mint_cred_block
+        plan = self._plan(bottle_extra={"credentials": {
+            "base": {"source": "secret", "kind": "aws", "access_key_id": "BASE_ID",
+                     "secret_access_key": "BASE_SECRET"},
+            "role": {"source": "assume_role", "role_arn": "arn:aws:iam::1:role/r",
+                     "base": "@base"},
+        }})
+        sts = {"access_key_id": "R", "secret_access_key": "RS", "session_token": "RT",
+               "expires_at": None}
+        with mock.patch("bot_bottle.credentials._sts_assume_role", return_value=sts) as call, \
+                mock.patch("bot_bottle.secret_source.FileSecrets", _no_file_secrets):
+            _, entries = mint_cred_block(plan, _SLUG, MappingSecrets(
+                {"BASE_ID": "base-key", "BASE_SECRET": "base-secret"}))
+        self.assertEqual(("base-key", "base-secret"), call.call_args.args[:2])
+        # And the renewer gets the base, to renew as it.
+        self.assertIn("base", [e[0] for e in entries])
+
     def test_a_readable_secret_is_readable(self) -> None:
         # Not minted, so it was never in the readable set: bb-credential had
         # nothing for it.
@@ -358,6 +378,20 @@ class TestCredBlockFor(unittest.TestCase):
                           "secret_access_key": ("EGRESS_TOKEN_0_SECRET",),
                           "session_token": ("EGRESS_TOKEN_0_SESSION",)},
                          {k: tuple(v) for k, v in entry.slots.items()})
+
+    def test_a_credential_another_names_is_kept_too(self) -> None:
+        # A deploy key's Gitea token: the re-mint resolves it first.
+        plan = self._plan(
+            bottle_extra={"credentials": {
+                "pat": {"source": "secret", "secret": "GITEA_PAT"},
+                "dk": {"source": "gitea_deploy_key", "api_url": "https://g.example",
+                       "token": "@pat", "repo": "o/r"},
+            }, "git_gate": {"repos": {"app": {"url": "ssh://git@g.example/o/r.git",
+                                              "key": "@dk", "host_key": "ssh-ed25519 AAAA"}}}},
+        )
+        result = cred_block_for(plan)
+        assert result is not None
+        self.assertEqual(["dk", "pat"], sorted(e.label for e in result.entries))
 
     def test_a_readable_secret_is_stored(self) -> None:
         # Not minted, but its values must reach the orchestrator again.
@@ -790,6 +824,26 @@ class TestRecredentialBlock(unittest.TestCase):
         entry = dataclasses.replace(_entry(), agent_can_read=True)
         renewer, _ = self._run_readable(entry, _FakeMintProvider(), push_fails=True)
         renewer.add.assert_called_once()
+
+    def test_a_setting_naming_another_credential_is_resolved(self) -> None:
+        # As at launch: the token setting gets the token, not "@pat".
+        prov = _FakeMintProvider(token="pat-value")
+        seen: list[Mapping[str, object]] = []
+
+        class _Needs(_FakeMintProvider):
+            source = "needs"
+
+            def mint(self, label: str, bottle_id: str, settings: Mapping[str, object],
+                     secrets: object, *, minted_creds: Any = None) -> MintedCredential:
+                seen.append(dict(settings))
+                return super().mint(label, bottle_id, settings, secrets)
+
+        pat = AdoptedCredEntry(label="pat", source=_FAKE_SOURCE, kind="token",
+                               settings={"harness": "claude"})
+        needs = AdoptedCredEntry(label="dk", source="needs", kind="token",
+                                 settings={"token": "@pat"})
+        self._run(_record(needs, pat), prov, _Needs())
+        self.assertEqual([{"token": "pat-value"}], seen)
 
     def test_remints_pushes_each_slot_and_registers(self) -> None:
         renewer, push = self._run(_record(_entry()), _FakeMintProvider(token="fresh"))
