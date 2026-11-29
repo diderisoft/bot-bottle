@@ -23,7 +23,7 @@ import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ...credentials import (
     CredentialProvider, MintedCredential,
@@ -248,8 +248,22 @@ class CredentialRenewer:
             record(event_kind, bottle=entry.bottle_id, activation=entry.registry_id,
                    harness="credentials", **payload)
 
+async def credential_status(msg: Mapping[str, Any], running: Mapping[str, str],
+                            bottles: Any) -> dict[str, Any]:
+    """The console's `credential_status` (`remote_actions.QUERIES`): metadata
+    of a running bottle's `credentials:` block credentials, never values."""
+    agent_id = str(msg.get("agent_id", ""))
+    bottle = running.get(agent_id)
+    status = getattr(getattr(bottles, "cred_renewer", None), "status_for", None)
+    result: dict[str, object] = (
+        {"error": "that agent isn't running on this host"} if not bottle
+        else {"error": "this host controller doesn't support credential status"} if status is None
+        else {"credentials": status(bottle)})
+    return {"type": "credentials_status", "request_id": msg.get("request_id"),
+            "agent_id": agent_id, **result}
+
 
 __all__ = [
-    "CredentialRenewer", "ReadablePush",
+    "CredentialRenewer", "ReadablePush", "credential_status",
     "RENEW_CHECK_SECONDS", "MIN_RENEW_BEFORE", "RENEW_BEFORE_FRACTION",
 ]
