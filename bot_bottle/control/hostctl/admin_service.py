@@ -1,11 +1,13 @@
 """Admin host service: announce role and report minter policy on connect (PRD 0135).
 
-When the host controller connects to the console (or reconnects), and this host
-is an admin host (the age key is present), it sends two messages:
+When the host controller connects to the console (or reconnects), it says
+whether it's the admin host (the age key is present), and when it is, sends
+its minter policy:
 
-  admin_host_announce   {"public_key": "<hex>"}
-      Tells the console that this host holds the age key and runs the minter.
-      The console sets hosts.role = 'admin' for this host.
+  admin_host_announce   {"admin": true, "public_key": "<hex>"} or {"admin": false}
+      Whether this host holds the age key and runs the minter. The console
+      sets hosts.role = 'admin' for it, or clears the role (and the policy it
+      reported) from a host that no longer is.
 
   minter_policy_report  {"credentials": [{label, source, settings,
                                            allow_hosts, agent_can_read}]}
@@ -43,14 +45,19 @@ class AdminLink:
         self._root = root
 
     async def connected(self) -> None:
-        """Called on each (re)connect.  Sends admin_host_announce and
-        minter_policy_report if this is the admin host."""
+        """Called on each (re)connect.  Sends admin_host_announce, saying
+        whether this is the admin host (so a console can tell a host that
+        stopped being one), and minter_policy_report when it is."""
         from ...admin_host import age_public_key, is_admin_host  # pylint: disable=import-outside-toplevel
         if not is_admin_host(self._root):
+            try:
+                await self._send({"type": "admin_host_announce", "admin": False})
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                log.debug("admin_host_announce: send failed: %s", exc)
             return
         pub = age_public_key(self._root)
         try:
-            await self._send({"type": "admin_host_announce", "public_key": pub})
+            await self._send({"type": "admin_host_announce", "admin": True, "public_key": pub})
         except Exception as exc:  # pylint: disable=broad-exception-caught
             log.debug("admin_host_announce: send failed: %s", exc)
             return
