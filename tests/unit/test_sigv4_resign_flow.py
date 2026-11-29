@@ -110,8 +110,10 @@ class ManifestAuth(unittest.TestCase):
             self.parse({"type": "aws-sigv4", "keys": "@aws-prod", "value": "x"})
 
     def test_keys_is_required(self) -> None:
-        for auth in ({"type": "aws-sigv4"}, {"type": "aws-sigv4", "keys": ""},
-                     {"type": "aws-sigv4", "keys": 5}):
+        missing: tuple[dict[str, object], ...] = (
+            {"type": "aws-sigv4"}, {"type": "aws-sigv4", "keys": ""},
+            {"type": "aws-sigv4", "keys": 5})
+        for auth in missing:
             with self.subTest(auth=auth), self.assertRaisesRegex(ManifestError,
                                                                  "auth.keys is required"):
                 self.parse(auth)
