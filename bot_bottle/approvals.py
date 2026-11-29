@@ -6,6 +6,7 @@ bottle.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Callable
@@ -441,21 +442,40 @@ def route_lines(request: Request, *, host_width: int = 0,
     return lines
 
 
+_FINDING_RE = re.compile(r"finding ([0-9]+):")
+_FINDING_KEYS = ("file", "line", "rule", "commit", "code")
+_UNREADABLE = ["gitleaks: findings the card can't read; see the request"]
+
+
 def finding_lines(request: Request) -> list[str]:
     """A gitleaks-allow request's findings, one line each ("gitleaks: rule=X
-    file=Y line=N"), from the hook's `finding N:` blocks; none for any other."""
+    file=Y line=N"), from the hook's `finding N:` blocks; none for any other.
+
+    The hook writes each block after a blank line: a header, its five fields
+    in order (each value escaped to one line), then a blank line, numbered
+    upwards. Only that exact shape is read. Anything else is the agent's
+    text, not the hook's, so the card shows no findings at all, only that
+    it can't read them: never a finding the agent wrote beside the real."""
     if request.tool != TOOL_GITLEAKS_ALLOW:
         return []
-    findings: list[dict[str, str]] = []
-    for raw in request.proposed.splitlines():
-        text = raw.strip()
-        if text.startswith("finding ") and text.endswith(":"):
-            findings.append({})
-        elif findings and ": " in text:
-            key, value = text.split(": ", 1)
-            findings[-1].setdefault(key, value)
-    return [f"gitleaks: rule={f['rule']} file={f['file']} line={f['line']}"
-            for f in findings if {"rule", "file", "line"} <= f.keys()]
+    lines = request.proposed.splitlines()
+    out: list[str] = []
+    last = 0
+    for i, header in enumerate(lines):
+        if not header.startswith("finding"):
+            continue
+        m = _FINDING_RE.fullmatch(header)
+        fields = lines[i + 1:i + 1 + len(_FINDING_KEYS)]
+        after = lines[i + 1 + len(_FINDING_KEYS):i + 2 + len(_FINDING_KEYS)]
+        values = [f.removeprefix(f"  {key}: ") for key, f in zip(_FINDING_KEYS, fields)]
+        if (m is None or int(m.group(1)) <= last or i == 0 or lines[i - 1] != ""
+                or len(fields) < len(_FINDING_KEYS) or after not in ([], [""])
+                or any(v == f for v, f in zip(values, fields))):
+            return list(_UNREADABLE)
+        last = int(m.group(1))
+        found = dict(zip(_FINDING_KEYS, values))
+        out.append(f"gitleaks: rule={found['rule']} file={found['file']} line={found['line']}")
+    return out
 
 
 def card_message(lines: list[str]) -> str:

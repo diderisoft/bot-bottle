@@ -347,6 +347,13 @@ lines = [
     f"ref: {ref}",
     "",
 ]
+def one_line(value):
+    # The agent names the files (a path may hold a newline) and wrote the
+    # code: escaped, a value can't add a line of its own (a rule, a finding)
+    # to what the approver reads.
+    return json.dumps(str(value), ensure_ascii=False)[1:-1]
+
+
 for i, finding in enumerate(raw, 1):
     if not isinstance(finding, dict):
         continue
@@ -357,11 +364,11 @@ for i, finding in enumerate(raw, 1):
     line = finding.get("Line", "")
     lines.extend([
         f"finding {i}:",
-        f"  file: {file_path}",
-        f"  line: {line_no}",
-        f"  rule: {rule_id}",
-        f"  commit: {commit}",
-        f"  code: {line}",
+        f"  file: {one_line(file_path)}",
+        f"  line: {one_line(line_no)}",
+        f"  rule: {one_line(rule_id)}",
+        f"  commit: {one_line(commit)}",
+        f"  code: {one_line(line)}",
         "",
     ])
 
