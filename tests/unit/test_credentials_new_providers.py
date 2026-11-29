@@ -146,6 +146,27 @@ class TestGiteaDeployKeyProvider(unittest.TestCase):
         mock_prov.create.assert_called_once_with(
             "owner/repo", "bot-bottle:bottle1:dk", read_only=True)
 
+    def test_a_key_left_from_before_a_restart_is_replaced(self) -> None:
+        # Gitea refuses a second key of the same title; the old one's private
+        # half is gone with the restart.
+        from bot_bottle.deploy_key_provisioner import DeployKeyCollisionError
+        prov = self._make_mock_prov("100")
+        prov.create.side_effect = [DeployKeyCollisionError("taken"), ("100", b"NEW")]
+        prov.delete_titled.return_value = 1
+        with mock.patch("bot_bottle.deploy_key_provisioner.get_provisioner", return_value=prov):
+            cred = self.provider.mint("dk", "bottle1", self._settings, _SECRETS)
+        prov.delete_titled.assert_called_once_with("owner/repo", "bot-bottle:bottle1:dk")
+        self.assertEqual(("100", "NEW"), (cred.retire_data["key_id"], cred.values["private_key"]))
+
+    def test_a_collision_with_no_key_of_its_title_still_fails(self) -> None:
+        from bot_bottle.deploy_key_provisioner import DeployKeyCollisionError
+        prov = self._make_mock_prov()
+        prov.create.side_effect = DeployKeyCollisionError("the key content is taken")
+        prov.delete_titled.return_value = 0
+        with mock.patch("bot_bottle.deploy_key_provisioner.get_provisioner", return_value=prov), \
+                self.assertRaises(DeployKeyCollisionError):
+            self.provider.mint("dk", "bottle1", self._settings, _SECRETS)
+
     def test_retire_calls_delete(self) -> None:
         mock_prov = mock.MagicMock()
         cred = MintedCredential(

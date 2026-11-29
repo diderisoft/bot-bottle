@@ -269,6 +269,25 @@ class TestCredentialRenewerRenewAll(unittest.TestCase):
         self.assertEqual([("reg1", {"T0_AKID": "A2", "T0_SECRET": "S2", "T0_SESSION": "T2"},
                            "evsec")], pushed)
 
+    def test_renewal_is_given_the_bottles_other_credentials(self) -> None:
+        # An assume_role renews as its base, as at launch.
+        renewer, _pushed = _make_renewer()
+        base = MintedCredential(KIND_AWS, {"access_key_id": "B", "secret_access_key": "S"},
+                                None, "secret:base")
+        old = MintedCredential(KIND_AWS, {"access_key_id": "A1", "secret_access_key": "S1"},
+                               NOW + timedelta(minutes=2), "fake")
+        prov = mock.Mock(source="assume_role")
+        prov.renew.return_value = old
+        base_prov = mock.Mock(source="secret")
+        renewer.add("b1", "reg1", "evsec", [
+            ("base", base, base_prov, {}, None, {}),  # type: ignore[arg-type]
+            ("role", old, prov, {"base": "@base"}, None, {}),  # type: ignore[arg-type]
+        ])
+        renewer.renew_all()
+        self.assertIs(base, prov.renew.call_args.kwargs["minted_creds"]["base"])
+        # A secret kept as a base isn't one the console lists.
+        self.assertEqual(["role"], [c["label"] for c in renewer.status_for("b1")])
+
     def test_a_field_the_fresh_credential_lacks_is_cleared(self) -> None:
         # Temporary keys renewed as long-term ones: the old session token
         # kept would spoil every request.

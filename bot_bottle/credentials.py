@@ -330,7 +330,16 @@ class _GiteaDeployKeyProvider(CredentialProvider):
         prov = get_provisioner("gitea", token, api_url)
         # create() generates the keypair, registers the public half with Gitea,
         # and returns (key_id, private_key_bytes).
-        key_id, priv_bytes = prov.create(repo, title, read_only=read_only)
+        from .deploy_key_provisioner import DeployKeyCollisionError  # pylint: disable=import-outside-toplevel
+        try:
+            key_id, priv_bytes = prov.create(repo, title, read_only=read_only)
+        except DeployKeyCollisionError:
+            # This bottle's own key from before its host controller restarted:
+            # its private half is gone. Revoke it and make another.
+            delete_titled = getattr(prov, "delete_titled", None)
+            if delete_titled is None or not delete_titled(repo, title):
+                raise
+            key_id, priv_bytes = prov.create(repo, title, read_only=read_only)
         return MintedCredential(
             KIND_SSH_KEY,
             {"private_key": priv_bytes.decode(), "public_key": ""},
@@ -609,6 +618,11 @@ class _AssumeRoleProvider(CredentialProvider):
         base_label = sigil_ref.cred_label(base_ref) if base_ref else ""
         base = (minted_creds or {}).get(base_label) if base_label else None
 
+        if base_label and base is None:
+            # Named but not found: never fall back to the host's own AWS
+            # identity in its place.
+            raise ValueError(f"credential {label!r}: base {base_ref!r} isn't a credential "
+                             f"this bottle has minted")
         if base is not None:
             access_key_id = str(base.values.get("access_key_id", ""))
             secret_access_key = str(base.values.get("secret_access_key", ""))

@@ -225,6 +225,11 @@ class TestAssumeRoleProvider(unittest.TestCase):
             return self.provider.mint("my-role", "b", settings, self.secrets,
                                       minted_creds=minted_creds)
 
+    def test_a_named_base_not_minted_is_an_error(self) -> None:
+        # Never the host's own AWS identity in its place.
+        with self.assertRaisesRegex(ValueError, "isn't a credential"):
+            self._mint({"role_arn": "arn:aws:iam::1:role/r", "base": "@missing"})
+
     def test_mint_with_base_cred_uses_it(self) -> None:
         import unittest.mock as mock
         captured: list[Any] = []

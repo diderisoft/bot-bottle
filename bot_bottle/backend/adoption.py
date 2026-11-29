@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -153,7 +154,32 @@ def cred_block_for(plan: "BottlePlan") -> AdoptedCredBlock | None:
                 settings=dict(cred.settings), slots=slots,
                 agent_can_read=cred.agent_can_read,
             ))
+    _with_dependencies(entries, credentials)
     return AdoptedCredBlock(tuple(entries)) if entries else None
+
+
+def _with_dependencies(entries: list[AdoptedCredEntry], credentials: Mapping[str, Any]) -> None:
+    """Add to `entries` the credentials they name by `@label` in a setting (a
+    deploy key's Gitea token, an assume_role's base), transitively: the
+    re-mint resolves them first, as the launch did. They fill no slot."""
+    # pylint: disable-next=import-outside-toplevel
+    from ..manifest.credentials import is_cred_ref, parse_cred_label
+    kept = {e.label for e in entries}
+    queue = list(entries)
+    while queue:
+        for value in queue.pop().settings.values():
+            if not (isinstance(value, str) and is_cred_ref(value)):
+                continue
+            dep = parse_cred_label(value)
+            cred = credentials.get(dep)
+            if cred is None or dep in kept:
+                continue
+            kept.add(dep)
+            entry = AdoptedCredEntry(label=dep, source=cred.source, kind=cred.kind,
+                                     settings=dict(cred.settings),
+                                     agent_can_read=cred.agent_can_read)
+            entries.append(entry)
+            queue.append(entry)
 
 
 def credentials_for(plan: "BottlePlan") -> AdoptedCredentials | None:
