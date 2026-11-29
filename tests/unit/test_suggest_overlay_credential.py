@@ -333,7 +333,7 @@ class TestDecideAll(_Dirs):
         """With no overlay edits, decide_all picks credential edits."""
         p = _proposal(credential=[ProposalCredentialEdit("tok", "secret", {"secret": "X"})])
         with mock.patch("bot_bottle.approvals.trust_project_bottle"):
-            p2, said, event = edits.decide_all(p, self.dirs, take=True)
+            p2, _said, event = edits.decide_all(p, self.dirs, take=True)
         self.assertEqual([], p2.credential_edits)
         self.assertIn("credential", event)
 
@@ -347,7 +347,6 @@ class TestDecideAll(_Dirs):
 
     def test_decide_all_falls_through_to_bottle_edits(self) -> None:
         """With no overlay or credential edits, decide_all delegates to decide."""
-        from bot_bottle.suggest.validate import validate_proposal
         from tests.unit._forges import GITEA, connected
         with connected(GITEA):
             p = _proposal(bottle_edits=[
@@ -358,6 +357,6 @@ class TestDecideAll(_Dirs):
                 ),
             ])
             with mock.patch("bot_bottle.manifest.versions.record_or_warn"):
-                p2, said, event = edits.decide_all(p, self.dirs, take=True)
+                p2, _said, event = edits.decide_all(p, self.dirs, take=True)
         self.assertEqual([], p2.edits)
         self.assertIn("example", event)
