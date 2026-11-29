@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import io
+import unittest
 from pathlib import Path
+from typing import Any, cast
+from unittest import mock
 
-import pytest
-
+from tests.unit._tmp_case import TmpCase
 
 # ---------------------------------------------------------------------------
 # skip marker for tests that need cryptography
@@ -14,13 +18,13 @@ import pytest
 
 def _has_crypto() -> bool:
     try:
-        import cryptography  # noqa: F401
+        import cryptography  # noqa: F401  # pyright: ignore[reportUnusedImport]
         return True
     except ImportError:
         return False
 
 
-skip_no_crypto = pytest.mark.skipif(not _has_crypto(), reason="cryptography not installed")
+skip_no_crypto = unittest.skipIf(not _has_crypto(), "cryptography not installed")
 
 
 # ---------------------------------------------------------------------------
@@ -43,8 +47,9 @@ def _make_admin_root(tmp_path: Path) -> Path:
 
 
 @skip_no_crypto
-class TestEndToEndVaultToProvider:
-    def test_vault_add_then_issue_credential(self, tmp_path: Path) -> None:
+class TestEndToEndVaultToProvider(TmpCase):
+    def test_vault_add_then_issue_credential(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.admin_host import vault_add
         from bot_bottle.minter import add_entry, issue_credential
         from bot_bottle.credentials import KIND_TOKEN
@@ -56,7 +61,8 @@ class TestEndToEndVaultToProvider:
         assert cred.values["token"] == "tok_abc123"
         assert cred.principal == "minter:fly-token"
 
-    def test_vault_rotate_then_issue_gives_new_value(self, tmp_path: Path) -> None:
+    def test_vault_rotate_then_issue_gives_new_value(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.admin_host import vault_add, vault_rotate
         from bot_bottle.minter import add_entry, issue_credential
         root = _make_admin_root(tmp_path)
@@ -66,16 +72,18 @@ class TestEndToEndVaultToProvider:
         cred = issue_credential("tok", "h", root)
         assert cred.values["token"] == "new_value"
 
-    def test_host_not_in_allow_hosts_cannot_issue(self, tmp_path: Path) -> None:
+    def test_host_not_in_allow_hosts_cannot_issue(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.admin_host import vault_add
         from bot_bottle.minter import MinterNotAuthorized, add_entry, issue_credential
         root = _make_admin_root(tmp_path)
         vault_add("tok", "secret", root)
         add_entry("tok", "vault:tok", allow_hosts=["allowed-only"], root=root)
-        with pytest.raises(MinterNotAuthorized):
+        with self.assertRaises(MinterNotAuthorized):
             issue_credential("tok", "other-host", root)
 
-    def test_wildcard_allow_hosts_works(self, tmp_path: Path) -> None:
+    def test_wildcard_allow_hosts_works(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.admin_host import vault_add
         from bot_bottle.minter import add_entry, issue_credential
         root = _make_admin_root(tmp_path)
@@ -84,7 +92,8 @@ class TestEndToEndVaultToProvider:
         cred = issue_credential("tok", "any-random-host", root)
         assert cred.values["token"] == "val"
 
-    def test_multiple_credentials_independent(self, tmp_path: Path) -> None:
+    def test_multiple_credentials_independent(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.admin_host import vault_add
         from bot_bottle.minter import add_entry, issue_credential
         root = _make_admin_root(tmp_path)
@@ -102,17 +111,17 @@ class TestEndToEndVaultToProvider:
 # ---------------------------------------------------------------------------
 
 
-class TestVaultProviderIntegration:
+class TestVaultProviderIntegration(TmpCase):
     def test_vault_provider_in_registry(self) -> None:
         from bot_bottle.credentials import default_registry
         assert default_registry().get("vault") is not None
 
-    def test_vault_provider_mint_on_admin_host(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_vault_provider_mint_on_admin_host(self) -> None:
         from bot_bottle.credentials import _VaultProvider, MintedCredential, KIND_TOKEN
         from bot_bottle.secret_source import MappingSecrets
-        monkeypatch.setattr("bot_bottle.admin_host.is_admin_host", lambda root=None: True)
+        self.patch("bot_bottle.admin_host.is_admin_host", return_value=True)
         fake = MintedCredential(KIND_TOKEN, {"token": "tok"}, None, "minter:fly")
-        monkeypatch.setattr("bot_bottle.minter.issue_credential", lambda *a, **kw: fake)
+        self.patch("bot_bottle.minter.issue_credential", return_value=fake)
         result = _VaultProvider().mint("fly", "b", {"label": "fly-token"}, MappingSecrets({}))
         assert result.values["token"] == "tok"
 
@@ -122,40 +131,25 @@ class TestVaultProviderIntegration:
 # ---------------------------------------------------------------------------
 
 
-class TestCmdVault:
-    def _run(self, argv: list[str], root: Path) -> int | None:
-        import sys
-        from bot_bottle.cli.commands.vault import cmd_vault
-        old = sys.argv[:]
-        try:
-            with pytest.MonkeyPatch().context() as mp:
-                mp.setattr("bot_bottle.cli.commands.vault.bot_bottle_root", lambda: root)
-                return cmd_vault(argv)
-        finally:
-            sys.argv = old
+class TestCmdVault(TmpCase):
+    def setUp(self) -> None:
+        super().setUp()
+        for redirect in (contextlib.redirect_stdout, contextlib.redirect_stderr):
+            quiet = redirect(io.StringIO())
+            quiet.__enter__()
+            self.addCleanup(quiet.__exit__, None, None, None)
 
-    def _run_with_root(self, argv, root):
-        from bot_bottle.cli.commands.vault import cmd_vault
-        import bot_bottle.cli.commands.vault as _vault_mod
-        import bot_bottle.paths as _paths_mod
-        orig = _paths_mod.bot_bottle_root
-        _paths_mod.bot_bottle_root = lambda: root
-        try:
-            return cmd_vault(argv)
-        finally:
-            _paths_mod.bot_bottle_root = orig
-
-    def test_no_args_returns_error(self, tmp_path: Path, capsys) -> None:
+    def test_no_args_returns_error(self) -> None:
         from bot_bottle.cli.commands.vault import cmd_vault
         result = cmd_vault([])
         assert result == 1
 
-    def test_unknown_subcommand_returns_error(self, tmp_path: Path, capsys) -> None:
+    def test_unknown_subcommand_returns_error(self) -> None:
         from bot_bottle.cli.commands.vault import cmd_vault
         result = cmd_vault(["frobnicate"])
         assert result == 1
 
-    def test_add_wrong_args(self, tmp_path: Path, capsys) -> None:
+    def test_add_wrong_args(self) -> None:
         from bot_bottle.cli.commands.vault import cmd_vault
         result = cmd_vault(["add", "only-one"])
         assert result == 1
@@ -164,13 +158,13 @@ class TestCmdVault:
         from bot_bottle.cli.commands import COMMANDS
         assert "vault" in COMMANDS
 
-    def test_init_idempotency_raises_on_second_call(
-            self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    def test_init_idempotency_raises_on_second_call(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.cli.commands.vault import cmd_vault
         root = tmp_path / "bb"
         root.mkdir()
         # bot_bottle_root is imported lazily; patch the source module.
-        monkeypatch.setattr("bot_bottle.paths.bot_bottle_root", lambda: root)
+        self.patch("bot_bottle.paths.bot_bottle_root", lambda: root)
         # First init should succeed.
         r1 = cmd_vault(["init"])
         # Second init should fail because the key exists.
@@ -184,34 +178,33 @@ class TestCmdVault:
 # ---------------------------------------------------------------------------
 
 
-class TestAdminLinkInConsoleLink:
+class TestAdminLinkInConsoleLink(TmpCase):
     def test_consolelink_has_admin_attribute(self) -> None:
         from bot_bottle.control.hostctl.remote import ConsoleLink
-        from bot_bottle.control.hostctl.admin_service import AdminLink
         import inspect
         src = inspect.getsource(ConsoleLink.__init__)
         assert "AdminLink" in src
 
-    def test_resume_calls_admin_connected(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_resume_calls_admin_connected(self) -> None:
         from bot_bottle.control.hostctl.remote import ConsoleLink
-        connected_called = []
-        async def fake_connected(): connected_called.append(True)
-        async def fake_send(msg): pass
+        connected_called: list[bool] = []
+        async def fake_connected() -> None: connected_called.append(True)
+        async def fake_send(msg: Any) -> None: pass
         # Minimal stubs to satisfy ConsoleLink.__init__.
         class FakeBottles:
             live_metrics = None
             audit = None
             async def list(self): return []
-        link = ConsoleLink(FakeBottles(), fake_send)
+        link = ConsoleLink(cast(Any, FakeBottles()), fake_send)
         link.admin.connected = fake_connected  # type: ignore[method-assign]
         # Stub out the other async methods called in resume().
-        async def noop(): pass
+        async def noop() -> None: pass
         link.reap = noop  # type: ignore[method-assign]
         link.discover = noop  # type: ignore[method-assign]
         link.push_host_stats = noop  # type: ignore[method-assign]
         link.library.connected = noop  # type: ignore[method-assign]
         link.projects.connected = noop  # type: ignore[method-assign]
-        link.transcripts.push = lambda agents: None  # type: ignore[assignment]
+        link.transcripts.push = mock.Mock(return_value=None)  # type: ignore[method-assign]
         asyncio.run(link.resume())
         assert connected_called == [True]
 
@@ -221,7 +214,7 @@ class TestAdminLinkInConsoleLink:
 # ---------------------------------------------------------------------------
 
 
-class TestPolicyReportShape:
+class TestPolicyReportShape(TmpCase):
     def test_report_entries_have_no_values(self) -> None:
         from bot_bottle.minter import MinterPolicy, MinterPolicyEntry, policy_report
         policy = MinterPolicy(credentials={
@@ -247,3 +240,7 @@ class TestPolicyReportShape:
         serialised = json.dumps({"type": "minter_policy_report", "credentials": report})
         back = json.loads(serialised)
         assert back["credentials"][0]["label"] == "a"
+
+
+if __name__ == "__main__":
+    unittest.main()

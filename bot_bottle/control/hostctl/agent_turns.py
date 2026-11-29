@@ -37,4 +37,13 @@ class AgentTurns:
             log.warn(f"remote: {agent_id}: {task.exception()}")
 
 
-__all__ = ["AgentTurns"]
+def exit_reason(code: int, last_output: str, *, at_once: bool) -> str:
+    """Why an agent ended, for the console: its exit status (127: its command
+    wasn't found) and the last lines it printed."""
+    what = "the agent exited at once" if at_once else "the agent exited"
+    hint = " (its command wasn't found)" if code == 127 else ""
+    tail = "\n".join(last_output.strip().splitlines()[-5:])
+    return (f"{what} with status {code}{hint}" + (f": {tail}" if tail else ""))[:500]
+
+
+__all__ = ["AgentTurns", "exit_reason"]

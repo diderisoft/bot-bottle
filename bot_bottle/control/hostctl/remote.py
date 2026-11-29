@@ -71,7 +71,7 @@ from .live_metrics import MetricsWatch
 from ...lib import log
 from ...util import same_instant
 from .audit_index import query_host_journal
-from .agent_turns import AgentTurns
+from .agent_turns import AgentTurns, exit_reason
 from .audit_link import AuditLink, audit_events
 from .upgrade_link import UpgradeLink
 from .block_link import BlockLink
@@ -638,26 +638,17 @@ class ConsoleLink:
             last = str(exit_info.get("last_output") or "") if isinstance(exit_info, dict) else ""
             if code and started is not None and time.monotonic() - started < EARLY_EXIT_SECONDS:
                 # It couldn't start (a missing harness exits 127): a launch that failed.
-                await self._errored(agent_id, _exit_reason(code, last, at_once=True))
+                await self._errored(agent_id, exit_reason(code, last, at_once=True))
                 continue
             stopped: dict[str, Any] = {"type": "agent_stopped", "agent_id": agent_id,
                                        "exit_code": code}
             if code:
-                stopped["message"] = _exit_reason(code, last, at_once=False)
+                stopped["message"] = exit_reason(code, last, at_once=False)
             await self._send(stopped)
 
 
 # An agent that exits non-zero this soon after it started couldn't start.
 EARLY_EXIT_SECONDS = 30.0
-
-
-def _exit_reason(code: int, last_output: str, *, at_once: bool) -> str:
-    """Why an agent ended, for the console: its exit status (127: its command
-    wasn't found) and the last lines it printed."""
-    what = "the agent exited at once" if at_once else "the agent exited"
-    hint = " (its command wasn't found)" if code == 127 else ""
-    tail = "\n".join(last_output.strip().splitlines()[-5:])
-    return (f"{what} with status {code}{hint}" + (f": {tail}" if tail else ""))[:500]
 
 
 def _pending_requests() -> list[dict[str, Any]]:

@@ -3,19 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import unittest
+from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
-
+from tests.unit._tmp_case import TmpCase
 
 # ---------------------------------------------------------------------------
 # _VaultProvider in credentials.py
 # ---------------------------------------------------------------------------
 
 
-class TestVaultProvider:
+class TestVaultProvider(TmpCase):
     def test_registered_in_registry(self) -> None:
         from bot_bottle.credentials import default_registry
         reg = default_registry()
@@ -43,66 +43,63 @@ class TestVaultProvider:
         g = _VaultProvider().describe({})
         assert g is not None
 
-    def test_mint_raises_on_non_admin_host(self, tmp_path: Path,
-                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_mint_raises_on_non_admin_host(self) -> None:
         from bot_bottle.credentials import _VaultProvider
         from bot_bottle.secret_source import MappingSecrets
-        monkeypatch.setattr("bot_bottle.admin_host.is_admin_host", lambda root=None: False)
+        self.patch("bot_bottle.admin_host.is_admin_host", return_value=False)
         p = _VaultProvider()
-        with pytest.raises(ValueError, match="admin host"):
+        with self.assertRaisesRegex(ValueError, "admin host"):
             p.mint("fly-token", "bottle-id", {"label": "fly-token"}, MappingSecrets({}))
 
-    def test_mint_calls_issue_credential_on_admin_host(
-            self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_mint_calls_issue_credential_on_admin_host(self) -> None:
         from bot_bottle.credentials import _VaultProvider, MintedCredential, KIND_TOKEN
         from bot_bottle.secret_source import MappingSecrets
-        monkeypatch.setattr("bot_bottle.admin_host.is_admin_host", lambda root=None: True)
+        self.patch("bot_bottle.admin_host.is_admin_host", return_value=True)
         fake_cred = MintedCredential(
             kind=KIND_TOKEN, values={"token": "tok123"}, expires_at=None,
             principal="minter:fly-token")
-        monkeypatch.setattr("bot_bottle.minter.issue_credential",
-                            lambda label, host, root=None: fake_cred)
+        self.patch("bot_bottle.minter.issue_credential",
+                            return_value=fake_cred)
         p = _VaultProvider()
         result = p.mint("fly-token", "bottle-id", {"label": "fly-token"},
                         MappingSecrets({}))
         assert result.values["token"] == "tok123"
 
-    def test_mint_uses_label_setting(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_mint_uses_label_setting(self) -> None:
         from bot_bottle.credentials import _VaultProvider, MintedCredential, KIND_TOKEN
         from bot_bottle.secret_source import MappingSecrets
-        monkeypatch.setattr("bot_bottle.admin_host.is_admin_host", lambda root=None: True)
+        self.patch("bot_bottle.admin_host.is_admin_host", return_value=True)
         called_with: list[str] = []
-        def fake_issue(label: str, host: str, root=None) -> MintedCredential:
+        def fake_issue(label: str, host: str, root: Path | None = None) -> MintedCredential:
             called_with.append(label)
             return MintedCredential(KIND_TOKEN, {"token": "v"}, None, "minter:x")
-        monkeypatch.setattr("bot_bottle.minter.issue_credential", fake_issue)
+        self.patch("bot_bottle.minter.issue_credential", fake_issue)
         p = _VaultProvider()
         p.mint("cred-label", "bottle", {"label": "policy-label"}, MappingSecrets({}))
         assert called_with == ["policy-label"]
 
-    def test_mint_falls_back_to_cred_label_when_no_label_setting(
-            self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_mint_falls_back_to_cred_label_when_no_label_setting(self) -> None:
         from bot_bottle.credentials import _VaultProvider, MintedCredential, KIND_TOKEN
         from bot_bottle.secret_source import MappingSecrets
-        monkeypatch.setattr("bot_bottle.admin_host.is_admin_host", lambda root=None: True)
+        self.patch("bot_bottle.admin_host.is_admin_host", return_value=True)
         called_with: list[str] = []
-        def fake_issue(label: str, host: str, root=None) -> MintedCredential:
+        def fake_issue(label: str, host: str, root: Path | None = None) -> MintedCredential:
             called_with.append(label)
             return MintedCredential(KIND_TOKEN, {"token": "v"}, None, "minter:x")
-        monkeypatch.setattr("bot_bottle.minter.issue_credential", fake_issue)
+        self.patch("bot_bottle.minter.issue_credential", fake_issue)
         p = _VaultProvider()
         p.mint("my-cred", "bottle", {}, MappingSecrets({}))
         assert called_with == ["my-cred"]
 
-    def test_minter_error_becomes_value_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_minter_error_becomes_value_error(self) -> None:
         from bot_bottle.credentials import _VaultProvider
         from bot_bottle.secret_source import MappingSecrets
         from bot_bottle.minter import MinterError
-        monkeypatch.setattr("bot_bottle.admin_host.is_admin_host", lambda root=None: True)
-        monkeypatch.setattr("bot_bottle.minter.issue_credential",
-                            lambda *a, **kw: (_ for _ in ()).throw(MinterError("oops")))
+        self.patch("bot_bottle.admin_host.is_admin_host", return_value=True)
+        self.patch("bot_bottle.minter.issue_credential",
+                            side_effect=MinterError("oops"))
         p = _VaultProvider()
-        with pytest.raises(ValueError, match="oops"):
+        with self.assertRaisesRegex(ValueError, "oops"):
             p.mint("tok", "bot", {}, MappingSecrets({}))
 
 
@@ -111,7 +108,7 @@ class TestVaultProvider:
 # ---------------------------------------------------------------------------
 
 
-class TestManifestVaultSource:
+class TestManifestVaultSource(TmpCase):
     def test_vault_in_implied_kinds(self) -> None:
         from bot_bottle.manifest.credentials import _IMPLIED_KINDS
         from bot_bottle.credentials import KIND_TOKEN
@@ -134,29 +131,29 @@ class TestManifestVaultSource:
 # ---------------------------------------------------------------------------
 
 
-class TestAdminLink:
-    def _run(self, coro):
+class TestAdminLink(TmpCase):
+    def _run(self, coro: Coroutine[Any, Any, None]) -> None:
         return asyncio.run(coro)
 
-    def test_connected_no_op_when_not_admin(self, tmp_path: Path,
-                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_connected_no_op_when_not_admin(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.control.hostctl.admin_service import AdminLink
         sent: list[Any] = []
-        async def fake_send(msg): sent.append(msg)
-        monkeypatch.setattr("bot_bottle.admin_host.is_admin_host", lambda root=None: False)
+        async def fake_send(msg: Any) -> None: sent.append(msg)
+        self.patch("bot_bottle.admin_host.is_admin_host", return_value=False)
         link = AdminLink(fake_send, root=tmp_path)
         self._run(link.connected())
         assert sent == []
 
-    def test_connected_sends_announce_and_policy_on_admin_host(
-            self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_connected_sends_announce_and_policy_on_admin_host(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.control.hostctl.admin_service import AdminLink
         sent: list[Any] = []
-        async def fake_send(msg): sent.append(msg)
-        monkeypatch.setattr("bot_bottle.admin_host.is_admin_host", lambda root=None: True)
-        monkeypatch.setattr("bot_bottle.admin_host.age_public_key", lambda root=None: "aabbcc")
-        monkeypatch.setattr("bot_bottle.minter.policy_report",
-                            lambda root=None, **kw: [{"label": "tok", "source": "vault:tok",
+        async def fake_send(msg: Any) -> None: sent.append(msg)
+        self.patch("bot_bottle.admin_host.is_admin_host", return_value=True)
+        self.patch("bot_bottle.admin_host.age_public_key", return_value="aabbcc")
+        self.patch("bot_bottle.minter.policy_report",
+                            return_value=[{"label": "tok", "source": "vault:tok",
                                                       "settings": {}, "allow_hosts": ["*"],
                                                       "agent_can_read": False}])
         link = AdminLink(fake_send, root=tmp_path)
@@ -165,40 +162,40 @@ class TestAdminLink:
         assert "admin_host_announce" in types
         assert "minter_policy_report" in types
 
-    def test_announce_contains_public_key(self, tmp_path: Path,
-                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_announce_contains_public_key(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.control.hostctl.admin_service import AdminLink
         sent: list[Any] = []
-        async def fake_send(msg): sent.append(msg)
-        monkeypatch.setattr("bot_bottle.admin_host.is_admin_host", lambda root=None: True)
-        monkeypatch.setattr("bot_bottle.admin_host.age_public_key", lambda root=None: "deadbeef")
-        monkeypatch.setattr("bot_bottle.minter.policy_report", lambda **kw: [])
+        async def fake_send(msg: Any) -> None: sent.append(msg)
+        self.patch("bot_bottle.admin_host.is_admin_host", return_value=True)
+        self.patch("bot_bottle.admin_host.age_public_key", return_value="deadbeef")
+        self.patch("bot_bottle.minter.policy_report", return_value=[])
         link = AdminLink(fake_send, root=tmp_path)
         self._run(link.connected())
         announce = next(m for m in sent if m["type"] == "admin_host_announce")
         assert announce["public_key"] == "deadbeef"
 
-    def test_policy_report_contains_credentials(self, tmp_path: Path,
-                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_policy_report_contains_credentials(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.control.hostctl.admin_service import AdminLink
         sent: list[Any] = []
-        async def fake_send(msg): sent.append(msg)
-        monkeypatch.setattr("bot_bottle.admin_host.is_admin_host", lambda root=None: True)
-        monkeypatch.setattr("bot_bottle.admin_host.age_public_key", lambda root=None: "00")
+        async def fake_send(msg: Any) -> None: sent.append(msg)
+        self.patch("bot_bottle.admin_host.is_admin_host", return_value=True)
+        self.patch("bot_bottle.admin_host.age_public_key", return_value="00")
         fake_creds = [{"label": "fly", "source": "vault:fly",
                        "settings": {}, "allow_hosts": ["*"], "agent_can_read": False}]
-        monkeypatch.setattr("bot_bottle.minter.policy_report", lambda **kw: fake_creds)
+        self.patch("bot_bottle.minter.policy_report", return_value=fake_creds)
         link = AdminLink(fake_send, root=tmp_path)
         self._run(link.connected())
         report = next(m for m in sent if m["type"] == "minter_policy_report")
         assert report["credentials"] == fake_creds
 
-    def test_send_error_does_not_propagate(self, tmp_path: Path,
-                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_send_error_does_not_propagate(self) -> None:
+        tmp_path = self.tmp_path
         from bot_bottle.control.hostctl.admin_service import AdminLink
-        async def bad_send(msg): raise OSError("broken pipe")
-        monkeypatch.setattr("bot_bottle.admin_host.is_admin_host", lambda root=None: True)
-        monkeypatch.setattr("bot_bottle.admin_host.age_public_key", lambda root=None: "00")
+        async def bad_send(msg: Any) -> None: raise OSError("broken pipe")
+        self.patch("bot_bottle.admin_host.is_admin_host", return_value=True)
+        self.patch("bot_bottle.admin_host.age_public_key", return_value="00")
         link = AdminLink(bad_send, root=tmp_path)
         self._run(link.connected())  # must not raise
 
@@ -208,7 +205,7 @@ class TestAdminLink:
 # ---------------------------------------------------------------------------
 
 
-class TestHostPushMessages:
+class TestHostPushMessages(TmpCase):
     def test_admin_messages_in_host_push(self) -> None:
         from bot_bottle.contract.console_link import HOST_PUSH_MESSAGES
         assert "admin_host_announce" in HOST_PUSH_MESSAGES
@@ -218,3 +215,7 @@ class TestHostPushMessages:
         from bot_bottle.contract.console_link import CONSOLE_MESSAGES
         assert "admin_host_announce" not in CONSOLE_MESSAGES
         assert "minter_policy_report" not in CONSOLE_MESSAGES
+
+
+if __name__ == "__main__":
+    unittest.main()
