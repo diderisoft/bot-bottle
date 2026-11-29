@@ -659,6 +659,12 @@ def _needs_quoting(s: str) -> bool:
     return " #" in s or "\t#" in s
 
 
+# A newline or other control character in a plain or single-quoted value
+# would be written raw: a line of the value's own making, which could pass
+# for a key of the document's. Such a value is double-quoted, JSON-escaped.
+_CONTROL_RX = re.compile(r"[\x00-\x1f\x7f]")
+
+
 def _yaml_scalar(v: object) -> str:
     """A scalar as YAML text."""
     if v is None:
@@ -668,6 +674,8 @@ def _yaml_scalar(v: object) -> str:
     if isinstance(v, int):
         return str(v)
     s = str(v)
+    if _CONTROL_RX.search(s):
+        return json.dumps(s, ensure_ascii=False)
     if _needs_quoting(s):
         return "'" + s.replace("'", "''") + "'"
     return s
@@ -677,6 +685,22 @@ def _yaml_key(key: object) -> str:
     """`key` as written: bare when it can be, else double-quoted."""
     text = str(key)
     return text if _BARE_RX.match(text) else json.dumps(text)
+
+
+def _block_scalar(key: str, text: str, indent: int) -> list[str] | None:
+    """`key: |` and `text` indented below it, for a multi-line mapping value
+    (a dockerfile), when that reads back as exactly `text`; else None."""
+    if _CONTROL_RX.search(text.replace("\n", "")):
+        return None
+    body = text[:-1] if text.endswith("\n") else text
+    pad = " " * (indent + 2)
+    lines = [f"{' ' * indent}{key}: {'|' if text.endswith(chr(10)) else '|-'}"]
+    lines += [f"{pad}{line}" if line else "" for line in body.split("\n")]
+    try:
+        back = parse_yaml_subset("\n".join(lines).lstrip() + "\n")
+    except YamlSubsetError:
+        return None
+    return lines if back == {key: text} else None
 
 
 def _serialize_node(node: object, indent: int) -> list[str]:
@@ -689,6 +713,9 @@ def _serialize_node(node: object, indent: int) -> list[str]:
             if isinstance(val, (dict, list)) and val:
                 out.append(f"{prefix}{_yaml_key(key)}:")
                 out.extend(_serialize_node(val, indent + 2))
+            elif isinstance(val, str) and "\n" in val and (
+                    block := _block_scalar(_yaml_key(key), val, indent)) is not None:
+                out.extend(block)
             else:
                 scalar = (
                     "{}" if isinstance(val, dict)
