@@ -135,7 +135,7 @@ class TestAdminLink(TmpCase):
     def _run(self, coro: Coroutine[Any, Any, None]) -> None:
         return asyncio.run(coro)
 
-    def test_connected_no_op_when_not_admin(self) -> None:
+    def test_connected_says_its_not_the_admin_host(self) -> None:
         tmp_path = self.tmp_path
         from bot_bottle.control.hostctl.admin_service import AdminLink
         sent: list[Any] = []
@@ -143,7 +143,8 @@ class TestAdminLink(TmpCase):
         self.patch("bot_bottle.admin_host.is_admin_host", return_value=False)
         link = AdminLink(fake_send, root=tmp_path)
         self._run(link.connected())
-        assert sent == []
+        # So a console clears a host that stopped being the admin host.
+        assert sent == [{"type": "admin_host_announce", "admin": False}]
 
     def test_connected_sends_announce_and_policy_on_admin_host(self) -> None:
         tmp_path = self.tmp_path
