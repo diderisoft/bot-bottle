@@ -37,7 +37,7 @@ from ...lib.config_store import ConfigStore, HostBudget
 from . import bottle_metrics, budget, library_link, relabel
 from .build import RESTART_NEEDED
 from .audit_events import HostAudit, digest_content, digest_request, manifest_content
-from .cred_mint import (CredEntry, mint_cred_block, push_readable_credential, recredential,
+from .cred_block import (CredEntry, obtain_cred_block, push_readable_credential, recredential,
                         recredential_block, start_cred_block)
 from .credential_refresh import CredentialRefresher
 from .credential_renewer import CredentialRenewer, push_credentials
@@ -229,7 +229,7 @@ class BottleService:
         self._followers: dict[str, TranscriptFollower] = {}
         # Keeps forwarded host logins current; started by the daemon.
         self.credentials = CredentialRefresher(_push_credential, audit=self.audit)
-        # Keeps `credentials:` block minted values current; started by the daemon.
+        # Keeps `credentials:` block obtained values current; started by the daemon.
         self.cred_renewer = CredentialRenewer(
             push_credentials, audit=self.audit, readable_push=push_readable_credential)
         self._lock = threading.Lock()
@@ -315,7 +315,7 @@ class BottleService:
             if self._running(identity):
                 log.die(f"bottle {identity} is already running")
             self._admit(identity, request.label or identity, memory_bytes(plan.manifest.bottle))
-            plan, cred_entries = mint_cred_block(plan, identity, secrets)
+            plan, cred_entries = obtain_cred_block(plan, identity, secrets)
             ready: queue.Queue[tuple[str, Any]] = queue.Queue(maxsize=1)
             threading.Thread(
                 target=contextvars.Context().run,

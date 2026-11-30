@@ -36,7 +36,7 @@ Each host runs one **host controller**, one **orchestrator** and one
 | Component | Runs as | Owns | Code |
 |---|---|---|---|
 | CLI | the user, on the host | prompts, pickers, secrets from the env. It talks only to the host controller | [`cli/`](../../bot_bottle/cli/) |
-| Host controller | per-host daemon, as the user | launch, teardown, listing, tmux sessions, attach, minting and renewing [`credentials:`](credentials.md) credentials, the audit journal, the firehose, remote access, the host database `bot-bottle.db` | [`control/hostctl/`](../../bot_bottle/control/hostctl/) |
+| Host controller | per-host daemon, as the user | launch, teardown, listing, tmux sessions, attach, obtaining and renewing [`credentials:`](credentials.md) credentials, the audit journal, the firehose, remote access, the host database `bot-bottle.db` | [`control/hostctl/`](../../bot_bottle/control/hostctl/) |
 | Backend | library inside the host controller | building images and starting the agent and infra in containers or microVMs | [`backend/`](../../bot_bottle/backend/) |
 | Orchestrator | per-host service in a container or microVM | the bottle registry, egress tokens (encrypted at rest), the supervise queue, the control-plane signing key. It is the only opener of its own database, `registry.db` | [`orchestrator/`](../../bot_bottle/orchestrator/) |
 | Gateway | per-host service in a container or microVM | the egress proxy, git-gate, the supervise MCP server, the mitmproxy CA | [`gateway/`](../../bot_bottle/gateway/) |
@@ -113,7 +113,7 @@ probed agent.
    `LaunchRequest` to the host controller.
 2. **Host controller** starts a launch job. The backend `prepare`s a plan: it
    validates the manifest and builds the egress, git-gate, supervise, env and
-   workspace plans. The host controller then mints the bottle's
+   workspace plans. The host controller then obtains the bottle's
    [`credentials:`](credentials.md) block into the plan.
 3. **Backend** builds or loads the agent image and ensures the infra pair is
    up.
@@ -317,7 +317,7 @@ design repo).
 |---|---|
 | [`manifest/`](../../bot_bottle/manifest/) | loads agent and bottle Markdown files, resolves `extends:`, seals the bottle, project bottle and agent trust |
 | [`agent_provider.py`](../../bot_bottle/agent_provider.py), [`contrib/`](../../bot_bottle/contrib/) | per-harness image, command, auth and egress routes |
-| [`credentials.py`](../../bot_bottle/credentials.py), [`control/hostctl/cred_mint.py`](../../bot_bottle/control/hostctl/cred_mint.py), [`admin_host.py`](../../bot_bottle/admin_host.py), [`minter.py`](../../bot_bottle/minter.py) | the `credentials:` block's sources, minting at launch, an admin host's vault and minter |
+| [`credentials.py`](../../bot_bottle/credentials.py), [`control/hostctl/cred_block.py`](../../bot_bottle/control/hostctl/cred_block.py), [`admin_host.py`](../../bot_bottle/admin_host.py), [`minter.py`](../../bot_bottle/minter.py) | the `credentials:` block's sources, minting at launch, an admin host's vault and minter |
 | [`egress/`](../../bot_bottle/egress/), [`git_gate/`](../../bot_bottle/git_gate/), [`supervisor/`](../../bot_bottle/supervisor/) | host-side plans for each gateway service, built from the sealed bottle |
 | [`backend/base.py`](../../bot_bottle/backend/base.py) | `BottleBackend`: `prepare` → `launch` → `provision` → teardown |
 | [`backend/launch_common.py`](../../bot_bottle/backend/launch_common.py), [`provision_gateway.py`](../../bot_bottle/backend/provision_gateway.py), [`gateway_attach.py`](../../bot_bottle/backend/gateway_attach.py) | launch steps every backend shares |

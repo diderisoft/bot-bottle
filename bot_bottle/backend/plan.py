@@ -70,7 +70,7 @@ class BottleSpec:
     agent_name: str
     copy_cwd: bool
     user_cwd: str
-    # Resume: reuse this identity instead of minting one. Empty for a fresh
+    # Resume: reuse this identity instead of obtaining one. Empty for a fresh
     # start.
     identity: str = ""
     label: str = ""
@@ -126,14 +126,14 @@ class BottlePlan(ABC):
     # Key for the agent's stored egress secrets, delivered without touching
     # disk.
     env_var_secret: str = ""
-    # Minted values for `__cred__<label>` token-refs: populated by the host
-    # controller between prepare() and launch(), after calling mint() on each
+    # Obtained values for `__cred__<label>` token-refs: populated by the host
+    # controller between prepare() and launch(), after calling obtain() on each
     # `credentials:` block entry whose source is not `secret`.
-    minted_cred_values: dict[str, str] = field(default_factory=dict, repr=False)
-    # Minted ssh-key credentials for `git_gate.repos` entries with `key: @label`.
-    # Keyed by credential label; values are the `MintedCredential.values` dict
+    obtained_cred_values: dict[str, str] = field(default_factory=dict, repr=False)
+    # Obtained ssh-key credentials for `git_gate.repos` entries with `key: @label`.
+    # Keyed by credential label; values are the `LiveCredential.values` dict
     # (private_key, public_key). Written to stage-dir files at provision time.
-    minted_ssh_keys: dict[str, dict[str, str]] = field(default_factory=dict, repr=False)
+    obtained_ssh_keys: dict[str, dict[str, str]] = field(default_factory=dict, repr=False)
     # Readable credential values for credentials with `agent_can_read: true`:
     # {label: {field: value}}. Pushed to the orchestrator at launch so the
     # gateway's /bb-credential endpoint can serve them.
@@ -181,12 +181,12 @@ class BottlePlan(ABC):
     @property
     def egress_secrets(self) -> SecretSource:
         """Where egress token_refs resolve (`EgressTokenSecrets`): the
-        provider's provisioned values (plus any `credentials:` block minted
+        provider's provisioned values (plus any `credentials:` block obtained
         values), then the store for the bottle's own routes, else `secrets`."""
         routes = self.manifest.bottle.egress.routes
         refs = frozenset(r.TokenRef for r in routes if r.TokenRef and not r.TokenFromEnv)
         env_refs = frozenset(r.TokenRef for r in routes if r.TokenRef and r.TokenFromEnv)
-        provisioned = {**self.agent_provision.provisioned_env, **self.minted_cred_values}
+        provisioned = {**self.agent_provision.provisioned_env, **self.obtained_cred_values}
         return EgressTokenSecrets(MappingSecrets(provisioned), self.secrets, refs, env_refs)
 
     def print(self) -> None:

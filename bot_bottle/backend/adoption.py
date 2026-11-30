@@ -48,7 +48,7 @@ class AdoptedCredentials:
 
 @dataclass(frozen=True)
 class AdoptedCredEntry:
-    """One `credentials:` block entry persisted for restart re-minting."""
+    """One `credentials:` block entry persisted for restart re-obtaining."""
 
     label: str
     source: str
@@ -67,8 +67,8 @@ class AdoptedCredEntry:
 
 @dataclass(frozen=True)
 class AdoptedCredBlock:
-    """The `credentials:` block entries that need live minted values, persisted
-    so a restarted host controller can re-mint and re-register them."""
+    """The `credentials:` block entries that need live obtained values, persisted
+    so a restarted host controller can re-obtain and re-register them."""
 
     entries: tuple[AdoptedCredEntry, ...]
 
@@ -83,7 +83,7 @@ class AdoptionRecord:
     # The bottle's `preserve_container`: its teardown keeps the guest when the
     # bottled agent is kept for resume.
     preserve_container: bool = False
-    # `credentials:` block entries that need live minted values on restart.
+    # `credentials:` block entries that need live obtained values on restart.
     cred_block: AdoptedCredBlock | None = None
 
 
@@ -139,7 +139,7 @@ def cred_block_for(plan: "BottlePlan") -> AdoptedCredBlock | None:
             token_map = plan.egress_plan.token_env_map
             # A token fills slots under its ref; an aws credential's fields
             # each fill their own (`<ref>__akid`, ...), so a restarted host
-            # controller can re-mint and keep renewing it.
+            # controller can re-obtain and keep renewing it.
             refs = ({"token": token_ref} if cred.kind != KIND_AWS else
                     {f: f"{token_ref}{suffix}" for f, suffix in AWS_FIELD_SUFFIXES.items()})
             slots = {field: [slot for slot, ref in token_map.items() if ref == want]
@@ -161,7 +161,7 @@ def cred_block_for(plan: "BottlePlan") -> AdoptedCredBlock | None:
 def _with_dependencies(entries: list[AdoptedCredEntry], credentials: Mapping[str, Any]) -> None:
     """Add to `entries` the credentials they name by `@label` in a setting (a
     deploy key's Gitea token, an aws_role's base), transitively: the
-    re-mint resolves them first, as the launch did. They fill no slot."""
+    re-obtain resolves them first, as the launch did. They fill no slot."""
     # pylint: disable-next=import-outside-toplevel
     from ..manifest.credentials import is_cred_ref, parse_cred_label
     kept = {e.label for e in entries}

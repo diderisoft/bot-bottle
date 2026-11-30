@@ -117,12 +117,12 @@ class TestVaultProviderIntegration(TmpCase):
         assert default_registry().get("vault") is not None
 
     def test_vault_provider_mint_on_admin_host(self) -> None:
-        from bot_bottle.credentials import _VaultProvider, MintedCredential, KIND_TOKEN
+        from bot_bottle.credentials import _VaultProvider, LiveCredential, KIND_TOKEN
         from bot_bottle.secret_source import MappingSecrets
         self.patch("bot_bottle.admin_host.is_admin_host", return_value=True)
-        fake = MintedCredential(KIND_TOKEN, {"token": "tok"}, None, "minter:fly")
+        fake = LiveCredential(KIND_TOKEN, {"token": "tok"}, None, "minter:fly")
         self.patch("bot_bottle.minter.issue_credential", return_value=fake)
-        result = _VaultProvider().mint("fly", "b", {"label": "fly-token"}, MappingSecrets({}))
+        result = _VaultProvider().obtain("fly", "b", {"label": "fly-token"}, MappingSecrets({}))
         assert result.values["token"] == "tok"
 
 

@@ -1,5 +1,5 @@
-"""Tests for cred_mint.mint_cred_block, adoption.cred_block_for,
-and BottlePlan.minted_cred_values."""
+"""Tests for cred_block.obtain_cred_block, adoption.cred_block_for,
+and BottlePlan.obtained_cred_values."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from bot_bottle.backend.adoption import (
 )
 from bot_bottle.backend.firecracker.bottle_plan import FirecrackerBottlePlan
 from bot_bottle.credentials import (
-    CredentialProvider, CredentialRegistry, Grant, KIND_TOKEN, MintedCredential,
+    CredentialProvider, CredentialRegistry, Grant, KIND_TOKEN, LiveCredential,
 )
 from bot_bottle.egress import EgressPlan
 from bot_bottle.git_gate import GitGatePlan
@@ -33,7 +33,7 @@ _SLUG = "demo-cred-mint-1"
 # "host_login" is the well-known source that the manifest validates against the
 # registry.  Tests that need a fake provider inject it under "host_login" into a
 # purpose-built CredentialRegistry so the manifest accepts the source name but
-# mint_cred_block calls our fake.
+# obtain_cred_block calls our fake.
 _FAKE_SOURCE = "host_login"
 
 
@@ -90,12 +90,12 @@ class _FakeMintProvider(CredentialProvider):
         self._expires_at = expires_at
         self.mint_calls: list[tuple[Any, ...]] = []
 
-    def mint(self, label: str, bottle_id: str,
-             settings: Mapping[str, object], secrets: object,
-             *, minted_creds: Mapping[str, MintedCredential] | None = None,
-             ) -> MintedCredential:
+    def obtain(self, label: str, bottle_id: str,
+               settings: Mapping[str, object], secrets: object,
+               *, obtained: Mapping[str, LiveCredential] | None = None,
+               ) -> LiveCredential:
         self.mint_calls.append((label, bottle_id, settings))
-        return MintedCredential(KIND_TOKEN, {"token": self._token}, self._expires_at,
+        return LiveCredential(KIND_TOKEN, {"token": self._token}, self._expires_at,
                                 f"fake:{label}")
 
     def describe(self, settings: Mapping[str, object]) -> Grant:
@@ -108,10 +108,10 @@ class _FailingProvider(CredentialProvider):
     kinds = (KIND_TOKEN,)
     project_definable = True
 
-    def mint(self, label: str, bottle_id: str,
-             settings: Mapping[str, object], secrets: object,
-             *, minted_creds: Mapping[str, MintedCredential] | None = None,
-             ) -> MintedCredential:
+    def obtain(self, label: str, bottle_id: str,
+               settings: Mapping[str, object], secrets: object,
+               *, obtained: Mapping[str, LiveCredential] | None = None,
+               ) -> LiveCredential:
         raise ValueError("simulated mint failure")
 
     def describe(self, settings: Mapping[str, object]) -> Grant:
@@ -125,7 +125,7 @@ def _registry_with(*providers: CredentialProvider) -> CredentialRegistry:
     return reg
 
 
-# ── mint_cred_block ────────────────────────────────────────────────────────────
+# ── obtain_cred_block ────────────────────────────────────────────────────────────
 
 class TestMintCredBlock(unittest.TestCase):
 
@@ -148,7 +148,7 @@ class TestMintCredBlock(unittest.TestCase):
     def test_assume_role_uses_a_secret_base(self) -> None:
         # The base wasn't in the minted set, so the role was assumed as the
         # host's own AWS identity instead.
-        from bot_bottle.control.hostctl.cred_mint import mint_cred_block
+        from bot_bottle.control.hostctl.cred_block import obtain_cred_block
         plan = self._plan(bottle_extra={"credentials": {
             "base": {"source": "secret", "kind": "aws", "access_key_id": "BASE_ID",
                      "secret_access_key": "BASE_SECRET"},
@@ -159,7 +159,7 @@ class TestMintCredBlock(unittest.TestCase):
                "expires_at": None}
         with mock.patch("bot_bottle.credentials._sts_assume_role", return_value=sts) as call, \
                 mock.patch("bot_bottle.secret_source.FileSecrets", _no_file_secrets):
-            _, entries = mint_cred_block(plan, _SLUG, MappingSecrets(
+            _, entries = obtain_cred_block(plan, _SLUG, MappingSecrets(
                 {"BASE_ID": "base-key", "BASE_SECRET": "base-secret"}))
         self.assertEqual(("base-key", "base-secret"), call.call_args.args[:2])
         # And the renewer gets the base, to renew as it.
@@ -168,24 +168,24 @@ class TestMintCredBlock(unittest.TestCase):
     def test_a_readable_secret_is_readable(self) -> None:
         # Not minted, so it was never in the readable set: bb-credential had
         # nothing for it.
-        from bot_bottle.control.hostctl.cred_mint import mint_cred_block
+        from bot_bottle.control.hostctl.cred_block import obtain_cred_block
         plan = self._plan(
             bottle_extra={"credentials": {"tok": {"source": "secret", "secret": "MY_TOKEN",
                                                   "agent_can_read": True}}},
             token_env_map={"EGRESS_TOKEN_0": "MY_TOKEN"},
         )
         with mock.patch("bot_bottle.secret_source.FileSecrets", _no_file_secrets):
-            updated, _ = mint_cred_block(plan, _SLUG, MappingSecrets({"MY_TOKEN": "v"}))
+            updated, _ = obtain_cred_block(plan, _SLUG, MappingSecrets({"MY_TOKEN": "v"}))
         self.assertEqual({"tok": {"token": "v"}}, updated.readable_cred_values)
 
     def test_agent_can_read_is_refused_when_its_issuer_says_no(self) -> None:
         # The admin host's minter policy says agent_can_read: false.
-        from bot_bottle.control.hostctl.cred_mint import mint_cred_block
+        from bot_bottle.control.hostctl.cred_block import obtain_cred_block
 
         class _Unreadable(_FakeMintProvider):
-            def mint(self, label: str, bottle_id: str, settings: Mapping[str, object],
-                     secrets: object, *, minted_creds: Any = None) -> MintedCredential:
-                return dataclasses.replace(super().mint(label, bottle_id, settings, secrets),
+            def obtain(self, label: str, bottle_id: str, settings: Mapping[str, object],
+                       secrets: object, *, obtained: Any = None) -> LiveCredential:
+                return dataclasses.replace(super().obtain(label, bottle_id, settings, secrets),
                                            readable=False)
 
         reg = _registry_with(_Unreadable())
@@ -195,17 +195,17 @@ class TestMintCredBlock(unittest.TestCase):
             token_env_map={"EGRESS_TOKEN_0": "__cred__mylogin"},
         )
         with self.assertRaisesRegex(ValueError, "doesn't let the agent read it"):
-            mint_cred_block(plan, _SLUG, MappingSecrets({}), registry=reg)
+            obtain_cred_block(plan, _SLUG, MappingSecrets({}), registry=reg)
 
     def test_no_credentials_block_returns_unchanged(self) -> None:
-        from bot_bottle.control.hostctl.cred_mint import mint_cred_block
+        from bot_bottle.control.hostctl.cred_block import obtain_cred_block
         plan = self._plan()
-        updated, entries = mint_cred_block(plan, _SLUG, MappingSecrets({}))
+        updated, entries = obtain_cred_block(plan, _SLUG, MappingSecrets({}))
         self.assertIs(updated, plan)
         self.assertEqual(entries, [])
 
     def test_secret_source_skipped(self) -> None:
-        from bot_bottle.control.hostctl.cred_mint import mint_cred_block
+        from bot_bottle.control.hostctl.cred_block import obtain_cred_block
         prov = _FakeMintProvider()
         reg = _registry_with(prov)
         plan = self._plan(
@@ -213,13 +213,13 @@ class TestMintCredBlock(unittest.TestCase):
             token_env_map={"EGRESS_TOKEN_0": "MY_SECRET"},
         )
         with mock.patch("bot_bottle.secret_source.FileSecrets", _no_file_secrets):
-            updated, entries = mint_cred_block(plan, _SLUG, MappingSecrets({}), registry=reg)
+            updated, entries = obtain_cred_block(plan, _SLUG, MappingSecrets({}), registry=reg)
         self.assertIs(updated, plan)
         self.assertEqual(entries, [])
         self.assertEqual(prov.mint_calls, [])
 
     def test_fake_mint_provider_mints_and_injects(self) -> None:
-        from bot_bottle.control.hostctl.cred_mint import mint_cred_block
+        from bot_bottle.control.hostctl.cred_block import obtain_cred_block
         prov = _FakeMintProvider(token="live-token")
         reg = _registry_with(prov)
         plan = self._plan(
@@ -227,9 +227,9 @@ class TestMintCredBlock(unittest.TestCase):
             token_env_map={"EGRESS_TOKEN_0": "__cred__mylogin"},
         )
         with mock.patch("bot_bottle.secret_source.FileSecrets", _no_file_secrets):
-            updated, entries = mint_cred_block(plan, _SLUG, MappingSecrets({}), registry=reg)
+            updated, entries = obtain_cred_block(plan, _SLUG, MappingSecrets({}), registry=reg)
         self.assertIsNot(updated, plan)
-        self.assertEqual(updated.minted_cred_values.get("__cred__mylogin"), "live-token")
+        self.assertEqual(updated.obtained_cred_values.get("__cred__mylogin"), "live-token")
         self.assertEqual(len(entries), 1)
         label, minted, _prov, _settings, _sec, slots = entries[0]
         self.assertEqual(label, "mylogin")
@@ -239,7 +239,7 @@ class TestMintCredBlock(unittest.TestCase):
         self.assertEqual(prov.mint_calls[0][0], "mylogin")
 
     def test_mint_failure_propagates(self) -> None:
-        from bot_bottle.control.hostctl.cred_mint import mint_cred_block
+        from bot_bottle.control.hostctl.cred_block import obtain_cred_block
         prov = _FailingProvider()
         reg = _registry_with(prov)
         plan = self._plan(
@@ -247,10 +247,10 @@ class TestMintCredBlock(unittest.TestCase):
         )
         with mock.patch("bot_bottle.secret_source.FileSecrets", _no_file_secrets):
             with self.assertRaises(ValueError):
-                mint_cred_block(plan, _SLUG, MappingSecrets({}), registry=reg)
+                obtain_cred_block(plan, _SLUG, MappingSecrets({}), registry=reg)
 
     def test_minted_values_appear_in_egress_secrets(self) -> None:
-        from bot_bottle.control.hostctl.cred_mint import mint_cred_block
+        from bot_bottle.control.hostctl.cred_block import obtain_cred_block
         prov = _FakeMintProvider(token="injected")
         reg = _registry_with(prov)
         plan = self._plan(
@@ -258,11 +258,11 @@ class TestMintCredBlock(unittest.TestCase):
             token_env_map={"EGRESS_TOKEN_0": "__cred__tok"},
         )
         with mock.patch("bot_bottle.secret_source.FileSecrets", _no_file_secrets):
-            updated, _ = mint_cred_block(plan, _SLUG, MappingSecrets({}), registry=reg)
+            updated, _ = obtain_cred_block(plan, _SLUG, MappingSecrets({}), registry=reg)
         self.assertEqual(updated.egress_secrets.get("__cred__tok"), "injected")
 
     def test_multiple_slots_per_credential(self) -> None:
-        from bot_bottle.control.hostctl.cred_mint import mint_cred_block
+        from bot_bottle.control.hostctl.cred_block import obtain_cred_block
         prov = _FakeMintProvider(token="tok")
         reg = _registry_with(prov)
         plan = self._plan(
@@ -274,7 +274,7 @@ class TestMintCredBlock(unittest.TestCase):
             },
         )
         with mock.patch("bot_bottle.secret_source.FileSecrets", _no_file_secrets):
-            _, entries = mint_cred_block(plan, _SLUG, MappingSecrets({}), registry=reg)
+            _, entries = obtain_cred_block(plan, _SLUG, MappingSecrets({}), registry=reg)
         slots = entries[0][5]
         self.assertIn("EGRESS_TOKEN_0", slots["token"])
         self.assertIn("EGRESS_TOKEN_1", slots["token"])
@@ -283,7 +283,7 @@ class TestMintCredBlock(unittest.TestCase):
     def test_secret_ssh_key_minted_into_minted_ssh_keys(self) -> None:
         # source: secret, kind: ssh-key must NOT be skipped — there is no
         # EgressTokenSecrets path for ssh keys; the values must reach provision.py.
-        from bot_bottle.control.hostctl.cred_mint import mint_cred_block
+        from bot_bottle.control.hostctl.cred_block import obtain_cred_block
         from bot_bottle.credentials import _SecretProvider
         reg = _registry_with(_SecretProvider())
         secrets = MappingSecrets({"PRIV": "priv-pem-content", "PUB": "ssh-ed25519 AAAA..."})
@@ -294,16 +294,16 @@ class TestMintCredBlock(unittest.TestCase):
             }}},
         )
         with mock.patch("bot_bottle.secret_source.FileSecrets", _no_file_secrets):
-            updated, entries = mint_cred_block(plan, _SLUG, secrets, registry=reg)
+            updated, entries = obtain_cred_block(plan, _SLUG, secrets, registry=reg)
         self.assertIsNot(updated, plan)
-        self.assertIn("deploy-key", updated.minted_ssh_keys)
-        self.assertEqual(updated.minted_ssh_keys["deploy-key"]["private_key"], "priv-pem-content")
-        self.assertEqual(updated.minted_ssh_keys["deploy-key"]["public_key"], "ssh-ed25519 AAAA...")
+        self.assertIn("deploy-key", updated.obtained_ssh_keys)
+        self.assertEqual(updated.obtained_ssh_keys["deploy-key"]["private_key"], "priv-pem-content")
+        self.assertEqual(updated.obtained_ssh_keys["deploy-key"]["public_key"], "ssh-ed25519 AAAA...")
         self.assertEqual(len(entries), 1)
 
     def test_secret_token_still_skipped(self) -> None:
         # source: secret, kind: token must still be skipped (EgressTokenSecrets handles it).
-        from bot_bottle.control.hostctl.cred_mint import mint_cred_block
+        from bot_bottle.control.hostctl.cred_block import obtain_cred_block
         from bot_bottle.credentials import _SecretProvider
         reg = _registry_with(_SecretProvider())
         plan = self._plan(
@@ -311,12 +311,12 @@ class TestMintCredBlock(unittest.TestCase):
             token_env_map={"EGRESS_TOKEN_0": "MY_SECRET"},
         )
         with mock.patch("bot_bottle.secret_source.FileSecrets", _no_file_secrets):
-            updated, entries = mint_cred_block(plan, _SLUG, MappingSecrets({}), registry=reg)
+            updated, entries = obtain_cred_block(plan, _SLUG, MappingSecrets({}), registry=reg)
         self.assertIs(updated, plan)
         self.assertEqual(entries, [])
 
     def test_no_matching_slot_still_mints(self) -> None:
-        from bot_bottle.control.hostctl.cred_mint import mint_cred_block
+        from bot_bottle.control.hostctl.cred_block import obtain_cred_block
         prov = _FakeMintProvider(token="env-only")
         reg = _registry_with(prov)
         plan = self._plan(
@@ -324,7 +324,7 @@ class TestMintCredBlock(unittest.TestCase):
             token_env_map={},  # no egress slots
         )
         with mock.patch("bot_bottle.secret_source.FileSecrets", _no_file_secrets):
-            _, entries = mint_cred_block(plan, _SLUG, MappingSecrets({}), registry=reg)
+            _, entries = obtain_cred_block(plan, _SLUG, MappingSecrets({}), registry=reg)
         # Minted, but no slots and no value in token_env_map.
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0][5], {})  # empty slots
@@ -522,13 +522,13 @@ class TestRewriteCredKeyFiles(unittest.TestCase):
             slots={}, git_entry_names=git_names,
         )
 
-    def _minted(self, private_key: str = "priv-pem-content") -> MintedCredential:
-        return MintedCredential("ssh-key",
+    def _minted(self, private_key: str = "priv-pem-content") -> LiveCredential:
+        return LiveCredential("ssh-key",
                                 {"private_key": private_key, "public_key": "pub"},
                                 None, "file:/priv")
 
     def test_writes_key_file_per_git_entry(self) -> None:
-        from bot_bottle.control.hostctl.cred_mint import _rewrite_cred_key_files
+        from bot_bottle.control.hostctl.cred_block import _rewrite_cred_key_files
         gate_dir = self.tmp / "gate"
         gate_dir.mkdir()
         entry = self._entry(("app", "docs"))
@@ -541,7 +541,7 @@ class TestRewriteCredKeyFiles(unittest.TestCase):
         self.assertTrue((gate_dir / "docs-key").exists())
 
     def test_creates_stage_dir_if_missing(self) -> None:
-        from bot_bottle.control.hostctl.cred_mint import _rewrite_cred_key_files
+        from bot_bottle.control.hostctl.cred_block import _rewrite_cred_key_files
         gate_dir = self.tmp / "missing" / "gate"
         with mock.patch("bot_bottle.bottle_state.git_gate_state_dir",
                         return_value=gate_dir):
@@ -549,14 +549,14 @@ class TestRewriteCredKeyFiles(unittest.TestCase):
         self.assertTrue((gate_dir / "repo-key").exists())
 
     def test_no_git_names_does_nothing(self) -> None:
-        from bot_bottle.control.hostctl.cred_mint import _rewrite_cred_key_files
+        from bot_bottle.control.hostctl.cred_block import _rewrite_cred_key_files
         # Should not raise or touch the filesystem.
         _rewrite_cred_key_files("slug", self._entry(()), self._minted())
 
     def test_missing_private_key_warns_and_skips(self) -> None:
-        from bot_bottle.control.hostctl.cred_mint import _rewrite_cred_key_files
-        from bot_bottle.credentials import KIND_SSH_KEY, MintedCredential
-        minted = MintedCredential(KIND_SSH_KEY, {"private_key": "", "public_key": "pub"},
+        from bot_bottle.control.hostctl.cred_block import _rewrite_cred_key_files
+        from bot_bottle.credentials import KIND_SSH_KEY, LiveCredential
+        minted = LiveCredential(KIND_SSH_KEY, {"private_key": "", "public_key": "pub"},
                                   None, "file:/priv")
         gate_dir = self.tmp / "gate2"
         gate_dir.mkdir()
@@ -575,7 +575,7 @@ class TestRecredentialBlockSshKey(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def test_re_mints_and_writes_key_file(self) -> None:
-        from bot_bottle.control.hostctl.cred_mint import recredential_block
+        from bot_bottle.control.hostctl.cred_block import recredential_block
         from bot_bottle.backend.adoption import AdoptedCredBlock, AdoptedCredEntry, AdoptionRecord
         from bot_bottle.credentials import _SecretProvider, KIND_SSH_KEY
 
@@ -680,7 +680,7 @@ class TestAdoptedCredBlockRoundTrip(unittest.TestCase):
         self.assertEqual(e.slots, {})
 
 
-# ── BottlePlan.minted_cred_values ─────────────────────────────────────────────
+# ── BottlePlan.obtained_cred_values ─────────────────────────────────────────────
 
 class TestPlanMintedCredValues(unittest.TestCase):
 
@@ -694,13 +694,13 @@ class TestPlanMintedCredValues(unittest.TestCase):
         return FirecrackerBottlePlan(**_stage_fields(self.stage))
 
     def test_default_empty(self) -> None:
-        self.assertEqual(self._plan().minted_cred_values, {})
+        self.assertEqual(self._plan().obtained_cred_values, {})
 
     def test_minted_values_appear_in_egress_secrets(self) -> None:
         base = self._plan()
         plan = dataclasses.replace(
             base,
-            minted_cred_values={"__cred__mylogin": "live-token"},
+            obtained_cred_values={"__cred__mylogin": "live-token"},
             egress_plan=dataclasses.replace(
                 base.egress_plan,
                 token_env_map={"EGRESS_TOKEN_0": "__cred__mylogin"}),
@@ -709,17 +709,17 @@ class TestPlanMintedCredValues(unittest.TestCase):
 
     def test_minted_values_win_over_provisioned_env_on_key_clash(self) -> None:
         # Both keys are merged into EgressTokenSecrets' provisioned layer.
-        # minted_cred_values is merged AFTER provisioned_env, so it wins.
+        # obtained_cred_values is merged AFTER provisioned_env, so it wins.
         # In practice these namespaces don't clash, but this documents precedence.
         fields = _stage_fields(self.stage)
         fields["agent_provision"] = dataclasses.replace(
             fields["agent_provision"], provisioned_env={"HOST_CRED": "from-provider"})
         plan = FirecrackerBottlePlan(**fields)
-        plan_with = dataclasses.replace(plan, minted_cred_values={"HOST_CRED": "from-mint"})
+        plan_with = dataclasses.replace(plan, obtained_cred_values={"HOST_CRED": "from-mint"})
         self.assertEqual(plan_with.egress_secrets.get("HOST_CRED"), "from-mint")
 
     def test_minted_values_not_in_repr(self) -> None:
-        plan = dataclasses.replace(self._plan(), minted_cred_values={"tok": "SECRET"})
+        plan = dataclasses.replace(self._plan(), obtained_cred_values={"tok": "SECRET"})
         self.assertNotIn("SECRET", repr(plan))
 
 
@@ -782,7 +782,7 @@ class TestRecredentialBlock(unittest.TestCase):
 
     def _run(self, record: AdoptionRecord | None, *providers: CredentialProvider,
              attach: Any = None) -> tuple[mock.Mock, mock.Mock]:
-        from bot_bottle.control.hostctl.cred_mint import recredential_block
+        from bot_bottle.control.hostctl.cred_block import recredential_block
         backend = mock.Mock()
         if isinstance(attach, Exception):
             backend.attach_adopted.side_effect = attach
@@ -802,13 +802,13 @@ class TestRecredentialBlock(unittest.TestCase):
     def _run_readable(self, entry: AdoptedCredEntry, *providers: CredentialProvider,
                       push_fails: bool = False) -> tuple[mock.Mock, mock.Mock]:
         readable_push = mock.Mock(side_effect=OSError("down") if push_fails else None)
-        from bot_bottle.control.hostctl import cred_mint
-        real = cred_mint.recredential_block
+        from bot_bottle.control.hostctl import cred_block
+        real = cred_block.recredential_block
 
         def with_readable(*args: Any, **kw: Any) -> None:
             real(*args, readable_push=readable_push, **kw)
 
-        with mock.patch.object(cred_mint, "recredential_block", with_readable):
+        with mock.patch.object(cred_block, "recredential_block", with_readable):
             renewer, _push = self._run(_record(entry), *providers)
         return renewer, readable_push
 
@@ -833,10 +833,10 @@ class TestRecredentialBlock(unittest.TestCase):
         class _Needs(_FakeMintProvider):
             source = "needs"
 
-            def mint(self, label: str, bottle_id: str, settings: Mapping[str, object],
-                     secrets: object, *, minted_creds: Any = None) -> MintedCredential:
+            def obtain(self, label: str, bottle_id: str, settings: Mapping[str, object],
+                       secrets: object, *, obtained: Any = None) -> LiveCredential:
                 seen.append(dict(settings))
-                return super().mint(label, bottle_id, settings, secrets)
+                return super().obtain(label, bottle_id, settings, secrets)
 
         pat = AdoptedCredEntry(label="pat", source=_FAKE_SOURCE, kind="token",
                                settings={"harness": "claude"})
@@ -882,7 +882,7 @@ class TestRecredentialBlock(unittest.TestCase):
         renewer.add.assert_not_called()
 
     def test_unattachable_bottle_gives_up(self) -> None:
-        from bot_bottle.control.hostctl.cred_mint import recredential_block
+        from bot_bottle.control.hostctl.cred_block import recredential_block
         backend = mock.Mock()
         backend.attach_adopted.return_value = None
         renewer, push = mock.Mock(), mock.Mock()
@@ -894,14 +894,14 @@ class TestRecredentialBlock(unittest.TestCase):
 
 class TestAuditCredEntries(unittest.TestCase):
     def test_one_minted_event_per_entry(self) -> None:
-        from bot_bottle.control.hostctl.cred_mint import audit_cred_entries
+        from bot_bottle.control.hostctl.cred_block import audit_cred_entries
         prov = _FakeMintProvider()
-        minted = MintedCredential(KIND_TOKEN, {"token": "t"}, EXPIRES, "fake:tok")
+        minted = LiveCredential(KIND_TOKEN, {"token": "t"}, EXPIRES, "fake:tok")
         audit = mock.Mock()
         audit_cred_entries([("tok", minted, prov, {}, MappingSecrets({}), {})],
                            audit, _REC, "act-1")
         audit.credential_event.assert_called_once_with(
-            "credential.minted", bottle=_REC, activation="act-1",
+            "credential.obtained", bottle=_REC, activation="act-1",
             harness="credentials", label="tok", cred_kind=KIND_TOKEN,
             source=_FAKE_SOURCE, principal="fake:tok")
 
@@ -917,13 +917,13 @@ class _TrackingProvider(CredentialProvider):
     def __init__(self) -> None:
         self.received: dict[str, dict[str, object]] = {}
 
-    def mint(self, label: str, bottle_id: str,
-             settings: Mapping[str, object], secrets: object,
-             *, minted_creds: Mapping[str, MintedCredential] | None = None,
-             ) -> MintedCredential:
+    def obtain(self, label: str, bottle_id: str,
+               settings: Mapping[str, object], secrets: object,
+               *, obtained: Mapping[str, LiveCredential] | None = None,
+               ) -> LiveCredential:
         self.received[label] = dict(settings)
         tok = "first-token" if label == "first" else "second-tok"
-        return MintedCredential(KIND_TOKEN, {"token": tok}, None, label)
+        return LiveCredential(KIND_TOKEN, {"token": tok}, None, label)
 
     def describe(self, settings: Mapping[str, object]) -> Grant:
         return Grant("", "", "", "", "tracking")
@@ -938,10 +938,10 @@ class TestLabelResolution(unittest.TestCase):
         self.addCleanup(use_bottle_root(self.stage / "root"))
 
     def _mint(self, credentials: dict[str, Any], prov: CredentialProvider) -> None:
-        from bot_bottle.control.hostctl.cred_mint import mint_cred_block
+        from bot_bottle.control.hostctl.cred_block import obtain_cred_block
         plan = FirecrackerBottlePlan(**_stage_fields(self.stage, {"credentials": credentials}))
         with mock.patch("bot_bottle.secret_source.FileSecrets", _no_file_secrets):
-            mint_cred_block(plan, _SLUG, MappingSecrets({"TOK": "secret-tok"}),
+            obtain_cred_block(plan, _SLUG, MappingSecrets({"TOK": "secret-tok"}),
                             registry=_registry_with(prov))
 
     def test_dollar_label_in_settings_resolved(self) -> None:
@@ -979,12 +979,12 @@ class TestAgentCanRead(unittest.TestCase):
         self.addCleanup(use_bottle_root(self.stage / "root"))
 
     def _mint(self, cred: dict[str, Any]) -> FirecrackerBottlePlan:
-        from bot_bottle.control.hostctl.cred_mint import mint_cred_block
+        from bot_bottle.control.hostctl.cred_block import obtain_cred_block
         plan = FirecrackerBottlePlan(**_stage_fields(self.stage, {"credentials": {"mylogin": cred}}))
         plan = dataclasses.replace(plan, egress_plan=dataclasses.replace(
             plan.egress_plan, token_env_map={"EGRESS_TOKEN_0": "__cred__mylogin"}))
         with mock.patch("bot_bottle.secret_source.FileSecrets", _no_file_secrets):
-            updated, _ = mint_cred_block(plan, _SLUG, MappingSecrets({}),
+            updated, _ = obtain_cred_block(plan, _SLUG, MappingSecrets({}),
                                          registry=_registry_with(_FakeMintProvider(token="tok")))
         assert isinstance(updated, FirecrackerBottlePlan)
         return updated

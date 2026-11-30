@@ -12,7 +12,7 @@ from unittest import mock
 from bot_bottle.credentials import (
     KIND_SSH_KEY,
     KIND_TOKEN,
-    MintedCredential,
+    LiveCredential,
     _FileProvider,
     _GiteaDeployKeyProvider,
 )
@@ -38,7 +38,7 @@ class TestFileProvider(unittest.TestCase):
     def test_mint_with_pub_file(self) -> None:
         priv = self._write("id_ed25519", "PRIVATE")
         self._write("id_ed25519.pub", "PUBLIC")
-        cred = self.provider.mint("key", "b1", {"private_key_path": str(priv)}, _SECRETS)
+        cred = self.provider.obtain("key", "b1", {"private_key_path": str(priv)}, _SECRETS)
         self.assertEqual(cred.kind, KIND_SSH_KEY)
         self.assertEqual(cred.values["private_key"], "PRIVATE")
         self.assertEqual(cred.values["public_key"], "PUBLIC")
@@ -46,47 +46,47 @@ class TestFileProvider(unittest.TestCase):
 
     def test_mint_without_pub_file(self) -> None:
         priv = self._write("id_no_pub", "PRIVATEONLY")
-        cred = self.provider.mint("key", "b1", {"private_key_path": str(priv)}, _SECRETS)
+        cred = self.provider.obtain("key", "b1", {"private_key_path": str(priv)}, _SECRETS)
         self.assertEqual(cred.values["private_key"], "PRIVATEONLY")
         self.assertEqual(cred.values["public_key"], "")
 
     def test_mint_missing_private_key_raises(self) -> None:
         with self.assertRaises(ValueError):
-            self.provider.mint("key", "b1", {}, _SECRETS)
+            self.provider.obtain("key", "b1", {}, _SECRETS)
 
     def test_mint_nonexistent_file_raises(self) -> None:
         with self.assertRaises(ValueError):
-            self.provider.mint("key", "b1",
-                               {"private_key_path": "/nonexistent/path/key"}, _SECRETS)
+            self.provider.obtain("key", "b1",
+                                 {"private_key_path": "/nonexistent/path/key"}, _SECRETS)
 
     def test_mint_nonexistent_public_key_path_raises(self) -> None:
         priv = self._write("id_ed25519", "PRIVATE")
         with self.assertRaises(ValueError):
-            self.provider.mint("key", "b1", {"private_key_path": str(priv),
+            self.provider.obtain("key", "b1", {"private_key_path": str(priv),
                                              "public_key_path": "/nonexistent.pub"}, _SECRETS)
 
     def test_renew_re_reads_file(self) -> None:
         priv = self._write("id_ed25519", "PRIVATE_V1")
         settings = {"private_key_path": str(priv)}
-        old = self.provider.mint("key", "b1", settings, _SECRETS)
+        old = self.provider.obtain("key", "b1", settings, _SECRETS)
         priv.write_text("PRIVATE_V2")
         fresh = self.provider.renew("key", "b1", old, settings, _SECRETS)
         self.assertEqual(fresh.values["private_key"], "PRIVATE_V2")
 
     def test_token_kind_reads_path(self) -> None:
         tok = self._write("tok.txt", "  the-token  \n")
-        cred = self.provider.mint("t", "b1", {"kind": KIND_TOKEN, "path": str(tok)}, _SECRETS)
+        cred = self.provider.obtain("t", "b1", {"kind": KIND_TOKEN, "path": str(tok)}, _SECRETS)
         self.assertEqual(cred.kind, KIND_TOKEN)
         self.assertEqual(cred.values["token"], "the-token")
 
     def test_token_kind_missing_path_raises(self) -> None:
         with self.assertRaises(ValueError):
-            self.provider.mint("t", "b1", {"kind": KIND_TOKEN}, _SECRETS)
+            self.provider.obtain("t", "b1", {"kind": KIND_TOKEN}, _SECRETS)
 
     def test_explicit_public_key_path(self) -> None:
         priv = self._write("k", "PRIV")
         pub = self._write("elsewhere.pub", "ssh-ed25519 AAAA comment\n")
-        cred = self.provider.mint("key", "b1", {"private_key_path": str(priv),
+        cred = self.provider.obtain("key", "b1", {"private_key_path": str(priv),
                                                 "public_key_path": str(pub)}, _SECRETS)
         self.assertEqual(cred.values["public_key"], "ssh-ed25519 AAAA comment")
 
@@ -111,8 +111,8 @@ class TestFileProvider(unittest.TestCase):
         """`~` in a path is expanded."""
         priv = self._write("id_tilde", "TILDE_KEY")
         with mock.patch("pathlib.Path.expanduser", return_value=priv):
-            cred = self.provider.mint("key", "b1", {"private_key_path": "~/id_tilde"},
-                                      _SECRETS)
+            cred = self.provider.obtain("key", "b1", {"private_key_path": "~/id_tilde"},
+                                        _SECRETS)
         self.assertEqual(cred.values["private_key"], "TILDE_KEY")
 
 
@@ -137,7 +137,7 @@ class TestGiteaDeployKeyProvider(unittest.TestCase):
         mock_prov = self._make_mock_prov("99")
         with mock.patch("bot_bottle.deploy_key_provisioner.get_provisioner",
                         return_value=mock_prov):
-            cred = self.provider.mint("dk", "bottle1", self._settings, _SECRETS)
+            cred = self.provider.obtain("dk", "bottle1", self._settings, _SECRETS)
 
         self.assertEqual(cred.kind, KIND_SSH_KEY)
         self.assertEqual(cred.values["private_key"], "PRIV-KEY-BYTES")
@@ -154,7 +154,7 @@ class TestGiteaDeployKeyProvider(unittest.TestCase):
         prov.create.side_effect = [DeployKeyCollisionError("taken"), ("100", b"NEW")]
         prov.delete_titled.return_value = 1
         with mock.patch("bot_bottle.deploy_key_provisioner.get_provisioner", return_value=prov):
-            cred = self.provider.mint("dk", "bottle1", self._settings, _SECRETS)
+            cred = self.provider.obtain("dk", "bottle1", self._settings, _SECRETS)
         prov.delete_titled.assert_called_once_with("owner/repo", "bot-bottle:bottle1:dk")
         self.assertEqual(("100", "NEW"), (cred.retire_data["key_id"], cred.values["private_key"]))
 
@@ -165,11 +165,11 @@ class TestGiteaDeployKeyProvider(unittest.TestCase):
         prov.delete_titled.return_value = 0
         with mock.patch("bot_bottle.deploy_key_provisioner.get_provisioner", return_value=prov), \
                 self.assertRaises(DeployKeyCollisionError):
-            self.provider.mint("dk", "bottle1", self._settings, _SECRETS)
+            self.provider.obtain("dk", "bottle1", self._settings, _SECRETS)
 
     def test_retire_calls_delete(self) -> None:
         mock_prov = mock.MagicMock()
-        cred = MintedCredential(
+        cred = LiveCredential(
             KIND_SSH_KEY, {"private_key": "P", "public_key": "Q"}, None,
             "gitea_deploy_key:owner/repo",
             retire_data={
@@ -183,13 +183,13 @@ class TestGiteaDeployKeyProvider(unittest.TestCase):
         mock_prov.delete.assert_called_once_with("owner/repo", "77")
 
     def test_retire_missing_retire_data_is_noop(self) -> None:
-        cred = MintedCredential(KIND_SSH_KEY, {"private_key": "P", "public_key": "Q"},
+        cred = LiveCredential(KIND_SSH_KEY, {"private_key": "P", "public_key": "Q"},
                                 None, "gitea_deploy_key:x")
         self.provider.retire("dk", "b", cred)  # doesn't raise
 
     def test_missing_settings_raises(self) -> None:
         with self.assertRaises(ValueError):
-            self.provider.mint("dk", "b", {"token": "t", "repo": "r"}, _SECRETS)
+            self.provider.obtain("dk", "b", {"token": "t", "repo": "r"}, _SECRETS)
 
     def test_project_definable(self) -> None:
         self.assertTrue(self.provider.project_definable)

@@ -1,7 +1,7 @@
 """Scheduled renewal for expiring credentials declared in `credentials:`.
 
 A bottle's `credentials:` block may declare credentials with sources that
-mint short-lived values (`host_login`, `aws_role`, …). The `CredentialRenewer`
+obtain short-lived values (`host_login`, `aws_role`, …). The `CredentialRenewer`
 runs a background thread that checks every `RENEW_CHECK_SECONDS` and calls
 `CredentialProvider.renew()` on any credential whose expiry is within its
 renew-before window.
@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 from ...credentials import (
-    CredentialProvider, MintedCredential,
+    CredentialProvider, LiveCredential,
 )
 from ...lib import log
 
@@ -58,7 +58,7 @@ def _renew_before(issued_at: datetime, expires_at: datetime) -> timedelta:
 class _CredEntry:
     """One credential tracked for a bottle."""
     label: str
-    cred: MintedCredential
+    cred: LiveCredential
     issued_at: datetime
     provider: CredentialProvider
     settings: Mapping[str, object]
@@ -111,7 +111,7 @@ class CredentialRenewer:
         env_var_secret: str,
         credentials: list[tuple[
             str,                   # label
-            MintedCredential,
+            LiveCredential,
             CredentialProvider,
             Mapping[str, object],  # settings
             "SecretSource",
@@ -121,7 +121,7 @@ class CredentialRenewer:
         readable_labels: frozenset[str] = frozenset(),
     ) -> None:
         """Register a bottle's credentials for renewal. `credentials` is a list
-        of (label, minted, provider, settings, secrets, slots) tuples, one per
+        of (label, live, provider, settings, secrets, slots) tuples, one per
         credential entry in the bottle's `credentials:` block.
         `readable_labels` names any `agent_can_read: true` credentials so the
         renewer can push fresh values via `readable_push` on renewal."""
@@ -129,9 +129,9 @@ class CredentialRenewer:
         entry = _BottleEntry(bottle_id=bottle_id, registry_id=registry_id,
                              env_var_secret=env_var_secret,
                              readable_labels=readable_labels)
-        for label, minted, provider, settings, secrets, slots in credentials:
+        for label, live, provider, settings, secrets, slots in credentials:
             entry.creds[label] = _CredEntry(
-                label=label, cred=minted, issued_at=now,
+                label=label, cred=live, issued_at=now,
                 provider=provider, settings=settings,
                 secrets=secrets, slots=slots,
             )
@@ -177,7 +177,7 @@ class CredentialRenewer:
         out = []
         for ce in entry.creds.values():
             if ce.provider.source == "secret":
-                continue  # kept as another's base, not minted
+                continue  # kept as another's base, not obtained
             out.append({
                 "label": ce.label,
                 "kind": ce.cred.kind,
@@ -212,7 +212,7 @@ class CredentialRenewer:
         others = {label: other.cred for label, other in entry.creds.items()}
         with self._renewing:
             fresh = ce.provider.renew(ce.label, entry.bottle_id, ce.cred,
-                                      ce.settings, ce.secrets, minted_creds=others)
+                                      ce.settings, ce.secrets, obtained=others)
         # A field the fresh credential no longer has is cleared, not kept: a
         # session token left from temporary keys would spoil long-term ones.
         changed = {

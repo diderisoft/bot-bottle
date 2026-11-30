@@ -22,7 +22,7 @@ Secrets live on the host. Bottles refer to them by name. The gateway adds most o
 - The secrets file is plain text, readable only by your user.
 - Bottles and agents name secrets. They never hold a value.
 - A value typed at a `?` or `secret:?` prompt is never written to the secrets file. A missing `secret:NAME` is saved only if you agree.
-- A credential is a secret given a label in a bottle's `credentials:` block. The host mints, renews and retires it, and its value can come from outside the secrets file. See [credentials.md](credentials.md).
+- A credential is a secret given a label in a bottle's `credentials:` block. The host obtains, renews and retires it, and its value can come from outside the secrets file. See [credentials.md](credentials.md).
 
 ## Where secrets are stored
 

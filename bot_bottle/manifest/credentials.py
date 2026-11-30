@@ -24,7 +24,7 @@ from ..credentials import (
 )
 from .util import ManifestError, as_json_object, as_value_dict
 
-# Source names whose `kind` is implied (they mint exactly one kind).
+# Source names whose `kind` is implied (they obtain exactly one kind).
 _IMPLIED_KINDS: dict[str, str] = {
     "host_login": KIND_TOKEN,
     "aws_role": "aws",
@@ -32,7 +32,7 @@ _IMPLIED_KINDS: dict[str, str] = {
     "file": "ssh-key",
     "gitea_deploy_key": "ssh-key",
     "vault": KIND_TOKEN,
-    # `secret` can mint any kind, so its kind is never implied.
+    # `secret` can obtain any kind, so its kind is never implied.
 }
 
 # Settings accepted for each built-in source (others fail at load).
@@ -152,8 +152,8 @@ class ManifestCredential:
                 )
             if kind not in provider.kinds:
                 raise ManifestError(
-                    f"{ctx}: source {source!r} cannot mint kind {kind!r}; "
-                    f"it mints {', '.join(provider.kinds)}"
+                    f"{ctx}: source {source!r} cannot make kind {kind!r}; "
+                    f"it makes {', '.join(provider.kinds)}"
                 )
 
         # --- agent_can_read ---
@@ -193,8 +193,8 @@ class ManifestCredential:
             if source == "aws_role":
                 _check_aws_role_settings(ctx, settings)
 
-        # Keep the resolved kind in the settings, so `provider.mint()` (at
-        # launch and when a re-adopted bottle is re-minted) receives it even
+        # Keep the resolved kind in the settings, so `provider.obtain()` (at
+        # launch and when a re-adopted bottle is re-obtained) receives it even
         # when the manifest left it implied.
         settings["kind"] = kind
 
@@ -250,7 +250,7 @@ def check_cred_refs(
     - Unswappable placeholder: an `@label` in `env:` must have at least one
       egress route or git-gate key that uses the same credential (otherwise
       the placeholder the agent holds has nowhere to be swapped).
-    - A credential's settings may use `@label` (a deploy key minted with an
+    - A credential's settings may use `@label` (a deploy key obtained with an
       API token credential): each must name a declared credential, and the
       references must not form a cycle.
     """
