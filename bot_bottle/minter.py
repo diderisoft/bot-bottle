@@ -8,7 +8,7 @@ agent hosts. When an agent host requests a credential, the minter:
   2. Resolves the credential's `source` to a value:
        vault:<label>   — reads from the admin host's encrypted vault
        secret:<NAME>   — reads from the host secrets store (FileSecrets)
-  3. Returns a MintedCredential via the CredentialRegistry.
+  3. Returns a LiveCredential via the CredentialRegistry.
 
 Policy file format (~/.bot-bottle/minter.yml):
 
@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from .credentials import MintedCredential
+    from .credentials import LiveCredential
 
 _LABEL_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 _VAULT_PREFIX = "vault:"
@@ -286,7 +286,7 @@ def issue_credential(
     label: str,
     requesting_host: str,
     root: Path | None = None,
-) -> MintedCredential:
+) -> LiveCredential:
     """Issue the credential named `label` to `requesting_host`.
 
     Raises:
@@ -297,7 +297,7 @@ def issue_credential(
         from .paths import bot_bottle_root  # pylint: disable=import-outside-toplevel
         root = bot_bottle_root()
 
-    from .credentials import MintedCredential, KIND_TOKEN  # pylint: disable=import-outside-toplevel
+    from .credentials import LiveCredential, KIND_TOKEN  # pylint: disable=import-outside-toplevel
 
     policy = load_policy(root)
     entry = policy.credentials.get(label)
@@ -309,7 +309,7 @@ def issue_credential(
             f"host {requesting_host!r} is not authorised to receive credential {label!r}")
 
     value = resolve_source(entry.source, entry.settings, root)
-    return MintedCredential(
+    return LiveCredential(
         kind=KIND_TOKEN,
         values={"token": value},
         expires_at=None,

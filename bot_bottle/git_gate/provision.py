@@ -199,11 +199,11 @@ def revoke_key(ref: DeployKeyRef, key_id: str, secrets: SecretSource) -> None:
 
 def _write_cred_key(
     entry: ManifestGitEntry, stage_dir: Path,
-    minted_ssh_keys: "dict[str, dict[str, str]]",
+    obtained_ssh_keys: "dict[str, dict[str, str]]",
 ) -> str:
     """Write a minted ssh-key credential to `stage_dir/{name}-key` and return
     the path. Used when `entry.CredLabel` names a `credentials:` entry."""
-    values = minted_ssh_keys.get(entry.CredLabel, {})
+    values = obtained_ssh_keys.get(entry.CredLabel, {})
     private_key = values.get("private_key", "")
     if not private_key:
         raise ValueError(
@@ -220,11 +220,11 @@ def _write_cred_key(
 
 def _resolve_identity_file(
     entry: ManifestGitEntry, slug: str, stage_dir: Path, secrets: SecretSource,
-    minted_ssh_keys: "dict[str, dict[str, str]] | None" = None,
+    obtained_ssh_keys: "dict[str, dict[str, str]] | None" = None,
 ) -> str:
     """The entry's SSH identity file, provisioning a deploy key first for
     a forge kind, or writing a minted credential key for an `@label` entry."""
-    keys = minted_ssh_keys or {}
+    keys = obtained_ssh_keys or {}
     if entry.CredLabel and entry.CredLabel in keys:
         return _write_cred_key(entry, stage_dir, keys)
     if mints_key(entry.Key):
@@ -237,7 +237,7 @@ def provision_git_gate_dynamic_keys(
     plan: "GitGatePlan",
     stage_dir: Path,
     secrets: SecretSource,
-    minted_ssh_keys: "dict[str, dict[str, str]] | None" = None,
+    obtained_ssh_keys: "dict[str, dict[str, str]] | None" = None,
 ) -> "GitGatePlan":
     """Provision the forge keys and return the updated plan. Runs at launch,
     after confirmation, so dry runs and aborted launches create no keys.
@@ -246,7 +246,7 @@ def provision_git_gate_dynamic_keys(
         return plan
     _revoke_leftover_keys(bottle, plan.slug, stage_dir, secrets)
 
-    keys = minted_ssh_keys or {}
+    keys = obtained_ssh_keys or {}
     upstreams_by_name: dict[str, GitGateUpstream] = {
         upstream.name: upstream for upstream in plan.upstreams
     }

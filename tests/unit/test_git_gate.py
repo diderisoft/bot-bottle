@@ -716,8 +716,8 @@ class TestCredentialKeyEntry(unittest.TestCase):
         from bot_bottle.git_gate.provision import _write_cred_key  # pylint: disable=import-outside-toplevel
         bottle = self._bottle()
         entry = bottle.git[0]
-        minted_ssh_keys = {"my-key": {"private_key": "PRIV_DATA", "public_key": "PUB_DATA"}}
-        key_path = _write_cred_key(entry, self.stage, minted_ssh_keys)
+        obtained_ssh_keys = {"my-key": {"private_key": "PRIV_DATA", "public_key": "PUB_DATA"}}
+        key_path = _write_cred_key(entry, self.stage, obtained_ssh_keys)
         self.assertEqual(str(self.stage / "app-key"), key_path)
         self.assertEqual("PRIV_DATA", (self.stage / "app-key").read_text())
 
@@ -733,7 +733,7 @@ class TestCredentialKeyEntry(unittest.TestCase):
         entry = bottle.git[0]
         minted = {"my-key": {"private_key": "PRIV", "public_key": "PUB"}}
         path = _resolve_identity_file(entry, "demo", self.stage, MappingSecrets({}),
-                                      minted_ssh_keys=minted)
+                                      obtained_ssh_keys=minted)
         self.assertEqual(str(self.stage / "app-key"), path)
 
     def test_provision_dynamic_keys_uses_cred_key(self) -> None:
@@ -741,7 +741,7 @@ class TestCredentialKeyEntry(unittest.TestCase):
         plan = _StubGate().prepare(bottle, "demo", self.stage, trailer="dev/demo")
         minted = {"my-key": {"private_key": "PRIV", "public_key": "PUB"}}
         updated = provision_git_gate_dynamic_keys(
-            bottle, plan, self.stage, MappingSecrets({}), minted_ssh_keys=minted)
+            bottle, plan, self.stage, MappingSecrets({}), obtained_ssh_keys=minted)
         self.assertEqual(str(self.stage / "app-key"), updated.upstreams[0].identity_file)
         self.assertEqual("PRIV", (self.stage / "app-key").read_text())
 

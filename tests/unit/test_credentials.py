@@ -10,7 +10,7 @@ from typing import Any
 from bot_bottle.credentials import (
     KIND_TOKEN, KIND_AWS, KIND_SSH_KEY,
     KNOWN_KINDS, ENV_KINDS, AUTH_BEARER_KINDS, AUTH_AWS_KINDS, GIT_KEY_KINDS,
-    Grant, MintedCredential, CredentialRegistry,
+    CredentialProvider, Grant, LiveCredential, CredentialRegistry,
     _AssumeRoleProvider, _SecretProvider,
     _sts_assume_role, default_registry,
 )
@@ -31,7 +31,7 @@ class TestKindConstants(unittest.TestCase):
 
 class TestMintedCredentialRepr(unittest.TestCase):
     def test_repr_hides_values(self):
-        cred = MintedCredential(KIND_TOKEN, {"token": "super-secret"}, None, "me")
+        cred = LiveCredential(KIND_TOKEN, {"token": "super-secret"}, None, "me")
         r = repr(cred)
         self.assertNotIn("super-secret", r)
         self.assertIn(KIND_TOKEN, r)
@@ -39,7 +39,7 @@ class TestMintedCredentialRepr(unittest.TestCase):
 
     def test_expires_at_in_repr(self):
         ts = datetime(2026, 1, 1)
-        cred = MintedCredential(KIND_TOKEN, {"token": "x"}, ts, "who")
+        cred = LiveCredential(KIND_TOKEN, {"token": "x"}, ts, "who")
         self.assertIn("2026", repr(cred))
 
 
@@ -49,20 +49,20 @@ class TestSecretProvider(unittest.TestCase):
         self.secrets = MappingSecrets({"MY_TOKEN": "tok123"})
 
     def test_mint_token(self):
-        cred = self.provider.mint("tok", "bottle1",
-                                  {"secret": "MY_TOKEN"}, self.secrets)
+        cred = self.provider.obtain("tok", "bottle1",
+                                    {"secret": "MY_TOKEN"}, self.secrets)
         self.assertEqual(cred.kind, KIND_TOKEN)
         self.assertEqual(cred.values["token"], "tok123")
         self.assertIsNone(cred.expires_at)
 
     def test_mint_missing_secret_key_raises(self):
         with self.assertRaises(ValueError, msg="secret: NAME required"):
-            self.provider.mint("tok", "bottle1", {}, self.secrets)
+            self.provider.obtain("tok", "bottle1", {}, self.secrets)
 
     def test_mint_aws(self):
         s = MappingSecrets({"AKI": "AKID", "SAK": "sak-val", "ST": "token-val"})
-        cred = self.provider.mint("aws", "bottle1",
-                                  {"kind": KIND_AWS,
+        cred = self.provider.obtain("aws", "bottle1",
+                                    {"kind": KIND_AWS,
                                    "access_key_id": "AKI",
                                    "secret_access_key": "SAK",
                                    "session_token": "ST"}, s)
@@ -73,20 +73,20 @@ class TestSecretProvider(unittest.TestCase):
     def test_mint_aws_missing_key_raises(self):
         s = MappingSecrets({"AKI": "AKID"})
         with self.assertRaises(ValueError):
-            self.provider.mint("aws", "b", {"kind": KIND_AWS,
+            self.provider.obtain("aws", "b", {"kind": KIND_AWS,
                                             "access_key_id": "AKI"}, s)
 
     def test_mint_ssh_key(self):
         s = MappingSecrets({"PRIV": "priv-pem", "PUB": "pub-pem"})
-        cred = self.provider.mint("key", "b",
-                                  {"kind": KIND_SSH_KEY,
+        cred = self.provider.obtain("key", "b",
+                                    {"kind": KIND_SSH_KEY,
                                    "private_key": "PRIV",
                                    "public_key": "PUB"}, s)
         self.assertEqual(cred.kind, KIND_SSH_KEY)
         self.assertEqual(cred.values["private_key"], "priv-pem")
 
     def test_renew_calls_mint(self):
-        old = self.provider.mint("tok", "b", {"secret": "MY_TOKEN"}, self.secrets)
+        old = self.provider.obtain("tok", "b", {"secret": "MY_TOKEN"}, self.secrets)
         new = self.provider.renew("tok", "b", old, {"secret": "MY_TOKEN"}, self.secrets)
         self.assertEqual(new.values["token"], old.values["token"])
 
@@ -205,15 +205,15 @@ class TestAssumeRoleProvider(unittest.TestCase):
     def setUp(self) -> None:
         self.provider = _AssumeRoleProvider()
         self.secrets = MappingSecrets({})
-        self.base_cred = MintedCredential(
+        self.base_cred = LiveCredential(
             KIND_AWS,
             {"access_key_id": "BASE_KEY", "secret_access_key": "BASE_SECRET"},
             None, "base",
         )
 
     def _mint(self, settings: dict[str, object],
-              minted_creds: dict[str, MintedCredential] | None = None,
-              sts_xml: str = _STS_XML) -> MintedCredential:
+              obtained: dict[str, LiveCredential] | None = None,
+              sts_xml: str = _STS_XML) -> LiveCredential:
         import unittest.mock as mock
         resp = mock.MagicMock()
         resp.read.return_value = sts_xml.encode()
@@ -222,8 +222,8 @@ class TestAssumeRoleProvider(unittest.TestCase):
         env = {"AWS_ACCESS_KEY_ID": "ENV_KEY", "AWS_SECRET_ACCESS_KEY": "ENV_SECRET"}
         with mock.patch("urllib.request.urlopen", return_value=resp), \
                 unittest.mock.patch.dict(os.environ, env):
-            return self.provider.mint("my-role", "b", settings, self.secrets,
-                                      minted_creds=minted_creds)
+            return self.provider.obtain("my-role", "b", settings, self.secrets,
+                                        obtained=obtained)
 
     def test_a_named_base_not_minted_is_an_error(self) -> None:
         # Never the host's own AWS identity in its place.
@@ -244,11 +244,11 @@ class TestAssumeRoleProvider(unittest.TestCase):
             return resp
 
         with mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen):
-            self.provider.mint(
+            self.provider.obtain(
                 "my-role", "b",
                 {"role_arn": "arn:aws:iam::123:role/my-role", "base": "@base-aws"},
                 self.secrets,
-                minted_creds={"base-aws": self.base_cred},
+                obtained={"base-aws": self.base_cred},
             )
         req = captured[0]
         auth = req.get_header("Authorization")
@@ -270,16 +270,16 @@ class TestAssumeRoleProvider(unittest.TestCase):
 
     def test_mint_missing_role_arn_raises(self) -> None:
         with self.assertRaisesRegex(ValueError, "role_arn"):
-            self.provider.mint("x", "b", {}, self.secrets)
+            self.provider.obtain("x", "b", {}, self.secrets)
 
     def test_mint_no_base_no_env_raises(self) -> None:
         with unittest.mock.patch.dict(os.environ,
                                       {"AWS_ACCESS_KEY_ID": "", "AWS_SECRET_ACCESS_KEY": ""},
                                       clear=False):
             with self.assertRaisesRegex(ValueError, "base"):
-                self.provider.mint("x", "b",
-                                   {"role_arn": "arn:aws:iam::123:role/r"},
-                                   self.secrets)
+                self.provider.obtain("x", "b",
+                                     {"role_arn": "arn:aws:iam::123:role/r"},
+                                     self.secrets)
 
     def test_mint_no_base_uses_env(self) -> None:
         with unittest.mock.patch.dict(os.environ, {
@@ -307,7 +307,7 @@ class TestAssumeRoleProvider(unittest.TestCase):
 
 class TestTopoSort(unittest.TestCase):
     def _sort(self, creds: dict[str, dict[str, object]]) -> list[str]:
-        from bot_bottle.control.hostctl.cred_mint import _topo_sort
+        from bot_bottle.control.hostctl.cred_block import _topo_sort
         return _topo_sort(creds)
 
     def test_no_deps_preserves_any_order(self) -> None:
@@ -338,6 +338,32 @@ class TestTopoSort(unittest.TestCase):
     def test_non_cred_ref_sigils_ignored(self) -> None:
         result = self._sort({"a": {"token": "secret:MY_TOKEN", "msg": "?ask me"}})
         self.assertEqual(["a"], result)
+
+
+class LegacyUserSource(unittest.TestCase):
+    """A user source written before 0.1.26 defines mint(..., minted_creds=);
+    it works as obtain(..., obtained=), with a warning."""
+
+    def test_its_mint_answers_obtain_and_renew(self) -> None:
+        from bot_bottle.credentials import MintedCredential
+        with self.assertLogs("bot_bottle.credentials", "WARNING"):
+            class Old(CredentialProvider):
+                source = "old-style"
+                kinds = (KIND_TOKEN,)
+
+                def mint(self, label: str, bottle_id: str, settings: Any, secrets: Any,
+                         *, minted_creds: Any = None) -> LiveCredential:
+                    return MintedCredential(KIND_TOKEN, {"token": ",".join(minted_creds or {})},
+                                            None, "old")
+
+                def describe(self, settings: Any) -> Grant:
+                    return Grant("", "", "", "", "")
+        old = Old()  # pyright: ignore[reportAbstractUsage]  # mint() stands in, at runtime
+        self.assertEqual("a", old.obtain("l", "b", {}, MappingSecrets({}),
+                                         obtained={"a": old.obtain("x", "b", {}, MappingSecrets({}))}
+                                         ).values["token"])
+        self.assertEqual("", old.renew("l", "b", old.obtain("l", "b", {}, MappingSecrets({})),
+                                       {}, MappingSecrets({})).values["token"])
 
 
 if __name__ == "__main__":

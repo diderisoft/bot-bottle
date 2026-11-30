@@ -1,11 +1,11 @@
-"""Credential provider protocol: mint, renew, retire.
+"""Credential provider protocol: obtain, renew, retire.
 
-A `CredentialProvider` knows how to make a `MintedCredential` from a
-source declaration and base secrets. The host controller calls `mint` at
+A `CredentialProvider` knows how to make a `LiveCredential` from a
+source declaration and base secrets. The host controller calls `obtain` at
 launch, `renew` before the credential expires, and `retire` at teardown.
 The registry discovers built-in and user-contributed providers.
 
-Kind constants name what a minted credential is:
+Kind constants name what an obtained credential is:
 
 - `token`   — one `token` field: a bearer/token/raw header value.
 - `aws`     — `access_key_id`, `secret_access_key`, optional `session_token`.
@@ -39,7 +39,7 @@ KIND_SSH_KEY = "ssh-key"
 
 KNOWN_KINDS = frozenset({KIND_TOKEN, KIND_AWS, KIND_SSH_KEY})
 
-# Fields each kind carries in `MintedCredential.values`.
+# Fields each kind carries in `LiveCredential.values`.
 KIND_FIELDS: dict[str, tuple[str, ...]] = {
     KIND_TOKEN: ("token",),
     KIND_AWS: ("access_key_id", "secret_access_key"),
@@ -65,7 +65,7 @@ class Grant:
 
 
 @dataclass(frozen=True)
-class MintedCredential:
+class LiveCredential:
     """A live credential the host controller holds."""
 
     kind: str
@@ -82,15 +82,36 @@ class MintedCredential:
     readable: bool = True
 
     def __repr__(self) -> str:
-        return (f"MintedCredential(kind={self.kind!r}, "
+        return (f"LiveCredential(kind={self.kind!r}, "
                 f"expires_at={self.expires_at!r}, principal={self.principal!r})")
+
+
+# The class's name before 0.1.26, for user sources that import it.
+MintedCredential = LiveCredential
 
 
 class CredentialProvider(ABC):
     """Base class for credential sources."""
 
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        # A user source written before 0.1.26 defines `mint(..., minted_creds=)`
+        # where `obtain(..., obtained=)` is now: it keeps working, with a warning.
+        super().__init_subclass__(**kwargs)
+        legacy = cls.__dict__.get("mint")
+        if legacy is None or "obtain" in cls.__dict__:
+            return
+        log.warning("credential source %s defines mint(); it's obtain() since 0.1.26",
+                    getattr(cls, "source", cls.__name__))
+
+        def obtain(self: "CredentialProvider", label: str, bottle_id: str,
+                   settings: Mapping[str, object], secrets: SecretSource,
+                   *, obtained: Mapping[str, LiveCredential] | None = None) -> LiveCredential:
+            return legacy(self, label, bottle_id, settings, secrets, minted_creds=obtained)
+
+        setattr(cls, "obtain", obtain)  # set before ABCMeta lists the abstract ones
+
     source: ClassVar[str]
-    # What kinds this source can mint. One entry means `kind` is implied.
+    # What kinds this source can obtain. One entry means `kind` is implied.
     kinds: ClassVar[tuple[str, ...]]
     # Whether a project (repo) bottle may declare a credential with this source.
     project_definable: ClassVar[bool] = False
@@ -98,25 +119,25 @@ class CredentialProvider(ABC):
     file_fields: ClassVar[tuple[str, ...]] = ()
 
     @abstractmethod
-    def mint(self, label: str, bottle_id: str,
-             settings: Mapping[str, object], secrets: SecretSource,
-             *, minted_creds: Mapping[str, "MintedCredential"] | None = None,
-             ) -> MintedCredential:
+    def obtain(self, label: str, bottle_id: str,
+               settings: Mapping[str, object], secrets: SecretSource,
+               *, obtained: Mapping[str, "LiveCredential"] | None = None,
+               ) -> LiveCredential:
         """Make a fresh credential. Raise on failure.
 
-        `minted_creds` holds credentials already minted earlier in the same
+        `obtained` holds credentials already obtained earlier in the same
         launch pass, keyed by label. Providers that depend on another credential
         via `@label` read the base credential from here.
         """
 
-    def renew(self, label: str, bottle_id: str, current: MintedCredential,
+    def renew(self, label: str, bottle_id: str, current: LiveCredential,
               settings: Mapping[str, object], secrets: SecretSource,
-              *, minted_creds: Mapping[str, "MintedCredential"] | None = None,
-              ) -> MintedCredential:
-        """Refresh `current`. Default: mint again."""
-        return self.mint(label, bottle_id, settings, secrets, minted_creds=minted_creds)
+              *, obtained: Mapping[str, "LiveCredential"] | None = None,
+              ) -> LiveCredential:
+        """Refresh `current`. Default: obtain again."""
+        return self.obtain(label, bottle_id, settings, secrets, obtained=obtained)
 
-    def retire(self, label: str, bottle_id: str, current: MintedCredential) -> None:
+    def retire(self, label: str, bottle_id: str, current: LiveCredential) -> None:
         """Revoke or clean up `current`. Default: nothing."""
 
     @abstractmethod
@@ -139,10 +160,10 @@ class _SecretProvider(CredentialProvider):
     kinds = (KIND_TOKEN, KIND_AWS, KIND_SSH_KEY)
     project_definable = True
 
-    def mint(self, label: str, bottle_id: str,
-             settings: Mapping[str, object], secrets: SecretSource,
-             *, minted_creds: Mapping[str, MintedCredential] | None = None,
-             ) -> MintedCredential:
+    def obtain(self, label: str, bottle_id: str,
+               settings: Mapping[str, object], secrets: SecretSource,
+               *, obtained: Mapping[str, LiveCredential] | None = None,
+               ) -> LiveCredential:
         kind = str(settings.get("kind", KIND_TOKEN))
         if kind == KIND_TOKEN:
             name = settings.get("secret")
@@ -150,7 +171,7 @@ class _SecretProvider(CredentialProvider):
                 raise ValueError(f"credential {label!r}: source 'secret' with kind 'token' "
                                  f"requires 'secret: NAME'")
             value = secrets.get(name) or ""
-            return MintedCredential(KIND_TOKEN, {"token": value}, None, f"secret:{name}")
+            return LiveCredential(KIND_TOKEN, {"token": value}, None, f"secret:{name}")
         if kind == KIND_AWS:
             key_id_name = settings.get("access_key_id")
             secret_name = settings.get("secret_access_key")
@@ -164,7 +185,7 @@ class _SecretProvider(CredentialProvider):
             }
             if isinstance(session_name, str) and session_name:
                 values["session_token"] = secrets.get(session_name) or ""
-            return MintedCredential(KIND_AWS, values, None,
+            return LiveCredential(KIND_AWS, values, None,
                                     f"secret:{key_id_name}+{secret_name}")
         if kind == KIND_SSH_KEY:
             priv_name = settings.get("private_key")
@@ -172,7 +193,7 @@ class _SecretProvider(CredentialProvider):
             if not isinstance(priv_name, str) or not isinstance(pub_name, str):
                 raise ValueError(f"credential {label!r}: source 'secret' with kind 'ssh-key' "
                                  f"requires 'private_key: NAME' and 'public_key: NAME'")
-            return MintedCredential(KIND_SSH_KEY, {
+            return LiveCredential(KIND_SSH_KEY, {
                 "private_key": secrets.get(priv_name) or "",
                 "public_key": secrets.get(pub_name) or "",
             }, None, f"secret:{priv_name}")
@@ -207,10 +228,10 @@ class _HostLoginProvider(CredentialProvider):
     kinds = (KIND_TOKEN,)
     project_definable = False
 
-    def mint(self, label: str, bottle_id: str,
-             settings: Mapping[str, object], secrets: SecretSource,
-             *, minted_creds: Mapping[str, MintedCredential] | None = None,
-             ) -> MintedCredential:
+    def obtain(self, label: str, bottle_id: str,
+               settings: Mapping[str, object], secrets: SecretSource,
+               *, obtained: Mapping[str, LiveCredential] | None = None,
+               ) -> LiveCredential:
         harness = str(settings.get("harness", ""))
         if not harness:
             raise ValueError(f"credential {label!r}: source 'host_login' requires 'harness: NAME'")
@@ -228,7 +249,7 @@ class _HostLoginProvider(CredentialProvider):
             raise ValueError(
                 f"credential {label!r}: harness {harness!r} host login: {e}"
             ) from e
-        return MintedCredential(KIND_TOKEN, {"token": token}, expires_at,
+        return LiveCredential(KIND_TOKEN, {"token": token}, expires_at,
                                 f"host_login:{harness}")
 
     def describe(self, settings: Mapping[str, object]) -> Grant:
@@ -250,7 +271,7 @@ class _FileProvider(CredentialProvider):
     - `kind: token`: `path:` names the file; its trimmed content is the token.
 
     `~` is expanded. The named files are part of the trust hash (`file_fields`).
-    `renew` (the default, mint again) re-reads them.
+    `renew` (the default, obtain again) re-reads them.
 
     Not `project_definable`: a long-lived personal key on the host shouldn't
     reach a project bottle.
@@ -261,15 +282,15 @@ class _FileProvider(CredentialProvider):
     project_definable = False
     file_fields: ClassVar[tuple[str, ...]] = ("path", "private_key_path", "public_key_path")
 
-    def mint(self, label: str, bottle_id: str,
-             settings: Mapping[str, object], secrets: SecretSource,
-             *, minted_creds: Mapping[str, MintedCredential] | None = None,
-             ) -> MintedCredential:
+    def obtain(self, label: str, bottle_id: str,
+               settings: Mapping[str, object], secrets: SecretSource,
+               *, obtained: Mapping[str, LiveCredential] | None = None,
+               ) -> LiveCredential:
         kind = str(settings.get("kind", KIND_SSH_KEY))
         if kind == KIND_TOKEN:
             path = _required_file(label, settings, "path", "kind 'token'")
             value = path.read_text(encoding="utf-8").strip()
-            return MintedCredential(KIND_TOKEN, {"token": value}, None, f"file:{path}")
+            return LiveCredential(KIND_TOKEN, {"token": value}, None, f"file:{path}")
         if kind == KIND_SSH_KEY:
             priv_path = _required_file(label, settings, "private_key_path", "kind 'ssh-key'")
             pub_setting = settings.get("public_key_path")
@@ -278,7 +299,7 @@ class _FileProvider(CredentialProvider):
             else:
                 pub_path = Path(str(priv_path) + ".pub")
             pub = pub_path.read_text(encoding="utf-8").strip() if pub_path.is_file() else ""
-            return MintedCredential(KIND_SSH_KEY, {
+            return LiveCredential(KIND_SSH_KEY, {
                 "private_key": priv_path.read_text(encoding="utf-8"),
                 "public_key": pub,
             }, None, f"file:{priv_path}")
@@ -319,11 +340,11 @@ class _GiteaDeployKeyProvider(CredentialProvider):
     kinds = (KIND_SSH_KEY,)
     project_definable = True
 
-    def mint(self, label: str, bottle_id: str,
-             settings: Mapping[str, object], secrets: SecretSource,
-             *, minted_creds: Mapping[str, MintedCredential] | None = None,
-             ) -> MintedCredential:
-        del minted_creds  # a deploy key depends on no other credential
+    def obtain(self, label: str, bottle_id: str,
+               settings: Mapping[str, object], secrets: SecretSource,
+               *, obtained: Mapping[str, LiveCredential] | None = None,
+               ) -> LiveCredential:
+        del obtained  # a deploy key depends on no other credential
         api_url, token, repo, read_only = self._required(label, settings)
         from .deploy_key_provisioner import get_provisioner  # pylint: disable=import-outside-toplevel
         title = f"bot-bottle:{bottle_id}:{label}"
@@ -340,7 +361,7 @@ class _GiteaDeployKeyProvider(CredentialProvider):
             if delete_titled is None or not delete_titled(repo, title):
                 raise
             key_id, priv_bytes = prov.create(repo, title, read_only=read_only)
-        return MintedCredential(
+        return LiveCredential(
             KIND_SSH_KEY,
             {"private_key": priv_bytes.decode(), "public_key": ""},
             None,
@@ -348,7 +369,7 @@ class _GiteaDeployKeyProvider(CredentialProvider):
             retire_data={"key_id": key_id, "api_url": api_url, "token": token, "repo": repo},
         )
 
-    def retire(self, label: str, bottle_id: str, current: MintedCredential) -> None:
+    def retire(self, label: str, bottle_id: str, current: LiveCredential) -> None:
         rd = current.retire_data
         key_id = rd.get("key_id", "")
         api_url = rd.get("api_url", "")
@@ -406,10 +427,10 @@ class _ProfileProvider(CredentialProvider):
     kinds = (KIND_AWS,)
     project_definable = False
 
-    def mint(self, label: str, bottle_id: str,
-             settings: Mapping[str, object], secrets: SecretSource,
-             *, minted_creds: Mapping[str, MintedCredential] | None = None,
-             ) -> MintedCredential:
+    def obtain(self, label: str, bottle_id: str,
+               settings: Mapping[str, object], secrets: SecretSource,
+               *, obtained: Mapping[str, LiveCredential] | None = None,
+               ) -> LiveCredential:
         profile = str(settings.get("profile", "")).strip()
         if not profile:
             raise ValueError(f"credential {label!r}: source 'aws_profile' requires 'profile: NAME'")
@@ -437,7 +458,7 @@ class _ProfileProvider(CredentialProvider):
         }
         if "SessionToken" in creds:
             values["session_token"] = creds["SessionToken"]
-        return MintedCredential(KIND_AWS, values, expires_at, f"aws_profile:{profile}")
+        return LiveCredential(KIND_AWS, values, expires_at, f"aws_profile:{profile}")
 
     def describe(self, settings: Mapping[str, object]) -> Grant:
         profile = settings.get("profile", "?")
@@ -579,7 +600,7 @@ def _sts_assume_role(
 
 
 class _AssumeRoleProvider(CredentialProvider):
-    """Assumes an AWS IAM role, minting temporary credentials via STS AssumeRole.
+    """Assumes an AWS IAM role, obtaining temporary credentials via STS AssumeRole.
 
     Required settings:
       role_arn: arn:aws:iam::123456789012:role/my-role
@@ -597,10 +618,10 @@ class _AssumeRoleProvider(CredentialProvider):
     kinds = (KIND_AWS,)
     project_definable = True
 
-    def mint(self, label: str, bottle_id: str,
-             settings: Mapping[str, object], secrets: SecretSource,
-             *, minted_creds: Mapping[str, MintedCredential] | None = None,
-             ) -> MintedCredential:
+    def obtain(self, label: str, bottle_id: str,
+               settings: Mapping[str, object], secrets: SecretSource,
+               *, obtained: Mapping[str, LiveCredential] | None = None,
+               ) -> LiveCredential:
         import os  # pylint: disable=import-outside-toplevel
         from . import sigil_ref  # pylint: disable=import-outside-toplevel
 
@@ -616,13 +637,13 @@ class _AssumeRoleProvider(CredentialProvider):
         # Resolve the base AWS credential.
         base_ref = str(settings.get("base", "") or "")
         base_label = sigil_ref.cred_label(base_ref) if base_ref else ""
-        base = (minted_creds or {}).get(base_label) if base_label else None
+        base = (obtained or {}).get(base_label) if base_label else None
 
         if base_label and base is None:
             # Named but not found: never fall back to the host's own AWS
             # identity in its place.
             raise ValueError(f"credential {label!r}: base {base_ref!r} isn't a credential "
-                             f"this bottle has minted")
+                             f"this bottle has obtained")
         if base is not None:
             access_key_id = str(base.values.get("access_key_id", ""))
             secret_access_key = str(base.values.get("secret_access_key", ""))
@@ -651,7 +672,7 @@ class _AssumeRoleProvider(CredentialProvider):
             "secret_access_key": str(result["secret_access_key"]),
             "session_token": str(result["session_token"]),
         }
-        return MintedCredential(KIND_AWS, values, result["expires_at"],  # type: ignore[arg-type]
+        return LiveCredential(KIND_AWS, values, result["expires_at"],  # type: ignore[arg-type]
                                 f"aws_role:{role_arn}")
 
     def describe(self, settings: Mapping[str, object]) -> Grant:
@@ -699,10 +720,10 @@ class _VaultProvider(CredentialProvider):
     kinds = (KIND_TOKEN,)
     project_definable = False
 
-    def mint(self, label: str, bottle_id: str,
-             settings: Mapping[str, object], secrets: SecretSource,
-             *, minted_creds: Mapping[str, MintedCredential] | None = None,
-             ) -> MintedCredential:
+    def obtain(self, label: str, bottle_id: str,
+               settings: Mapping[str, object], secrets: SecretSource,
+               *, obtained: Mapping[str, LiveCredential] | None = None,
+               ) -> LiveCredential:
         vault_label = str(settings.get("label", label))
         # pylint: disable=import-outside-toplevel
         from .admin_host import is_admin_host
@@ -807,7 +828,7 @@ __all__ = [
     "AUTH_AWS_KINDS", "AUTH_BEARER_KINDS", "ENV_KINDS", "GIT_KEY_KINDS",
     "CredentialProvider", "CredentialRegistry",
     "Grant", "KIND_AWS", "KIND_SSH_KEY", "KIND_TOKEN", "KIND_FIELDS",
-    "KNOWN_KINDS", "MintedCredential", "default_registry",
+    "KNOWN_KINDS", "LiveCredential", "MintedCredential", "default_registry",
     "_AssumeRoleProvider", "_FileProvider", "_ProfileProvider", "_VaultProvider",
     "_sts_assume_role",
 ]

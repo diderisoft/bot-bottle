@@ -93,7 +93,7 @@ connections ([host-controller.md](host-controller.md#remote-access)).
 ## Credential
 
 An entry in a bottle's `credentials:` block: a label, a Credential Source and
-a kind (`token`, `aws` or `ssh-key`). The host controller mints it at launch,
+a kind (`token`, `aws` or `ssh-key`). The host controller obtains it at launch,
 renews it before it expires and retires it at teardown. Env entries, routes
 and git-gate repos use it as an `@label` Reference
 ([credentials.md](credentials.md)).

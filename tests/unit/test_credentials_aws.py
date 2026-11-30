@@ -10,7 +10,7 @@ from unittest import mock
 
 from bot_bottle.credentials import (
     KIND_AWS,
-    MintedCredential,
+    LiveCredential,
     _ProfileProvider,
 )
 from bot_bottle.manifest.credentials import parse_credentials_block
@@ -42,7 +42,7 @@ class TestProfileProvider(unittest.TestCase):
 
     def test_mint_happy_path(self) -> None:
         with mock.patch("subprocess.check_output", return_value=_PROFILE_RESPONSE) as m:
-            cred = self.provider.mint("aws", "bottle1", {"profile": "myprofile"}, _SECRETS)
+            cred = self.provider.obtain("aws", "bottle1", {"profile": "myprofile"}, _SECRETS)
         self.assertEqual(m.call_args[0][0], ["aws", "configure", "export-credentials",
                                              "--profile", "myprofile", "--format", "process"])
         self.assertEqual(cred.kind, KIND_AWS)
@@ -52,28 +52,28 @@ class TestProfileProvider(unittest.TestCase):
 
     def test_mint_no_expiry_in_response(self) -> None:
         with mock.patch("subprocess.check_output", return_value=_PROFILE_NO_EXPIRY):
-            cred = self.provider.mint("aws", "b", {"profile": "static"}, _SECRETS)
+            cred = self.provider.obtain("aws", "b", {"profile": "static"}, _SECRETS)
         self.assertIsNone(cred.expires_at)
         self.assertNotIn("session_token", cred.values)
 
     def test_mint_missing_profile_raises(self) -> None:
         with self.assertRaises(ValueError):
-            self.provider.mint("aws", "b", {}, _SECRETS)
+            self.provider.obtain("aws", "b", {}, _SECRETS)
 
     def test_mint_aws_cli_not_found_raises(self) -> None:
         with mock.patch("subprocess.check_output",
                         side_effect=FileNotFoundError("aws not found")):
             with self.assertRaisesRegex(ValueError, "'aws' CLI not found"):
-                self.provider.mint("aws", "b", {"profile": "p"}, _SECRETS)
+                self.provider.obtain("aws", "b", {"profile": "p"}, _SECRETS)
 
     def test_mint_aws_cli_error_raises(self) -> None:
         err = subprocess.CalledProcessError(255, "aws", stderr=b"The SSO session has expired")
         with mock.patch("subprocess.check_output", side_effect=err):
             with self.assertRaisesRegex(ValueError, "SSO session has expired"):
-                self.provider.mint("aws", "b", {"profile": "p"}, _SECRETS)
+                self.provider.obtain("aws", "b", {"profile": "p"}, _SECRETS)
 
     def test_renew_re_reads_profile(self) -> None:
-        old = MintedCredential(KIND_AWS, {"access_key_id": "OLD"}, None, "profile:p")
+        old = LiveCredential(KIND_AWS, {"access_key_id": "OLD"}, None, "profile:p")
         new_resp = json.dumps({
             "AccessKeyId": "RENEWED-AKI",
             "SecretAccessKey": "RENEWED-SAK",

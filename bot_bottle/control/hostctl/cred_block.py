@@ -1,6 +1,6 @@
-"""Minting and re-adopting `credentials:` block entries.
+"""Obtaining and re-adopting `credentials:` block entries.
 
-`mint_cred_block` is called between `backend.prepare()` and `backend.launch()`
+`obtain_cred_block` is called between `backend.prepare()` and `backend.launch()`
 in the host controller launch path.  `recredential` and `recredential_block`
 are called from `BottleService.adopt()` to re-establish the credential state
 for bottles that survived a daemon restart.
@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from ...credentials import (
     KIND_AWS, KIND_SSH_KEY, KIND_TOKEN,
-    CredentialProvider, CredentialRegistry, MintedCredential,
+    CredentialProvider, CredentialRegistry, LiveCredential,
     default_registry,
 )
 from ... import sigil_ref as _sigil_ref
@@ -30,12 +30,12 @@ if TYPE_CHECKING:
     from ...backend.plan import BottlePlan
     from ...manifest.credentials import ManifestCredential
 
-# (label, minted, provider, settings, renewal_secrets, slots)
+# (label, live, provider, settings, renewal_secrets, slots)
 # `slots` maps each kind field (usually "token") to the EGRESS_TOKEN_N names
 # that carry it; the CredentialRenewer uses these when pushing renewed values.
 CredEntry = tuple[
     str,
-    MintedCredential,
+    LiveCredential,
     CredentialProvider,
     Mapping[str, object],
     SecretSource,
@@ -73,23 +73,23 @@ def _topo_sort(label_settings: Mapping[str, Mapping[str, object]]) -> list[str]:
     return result
 
 
-def mint_cred_block(
+def obtain_cred_block(
     plan: "BottlePlan",
     identity: str,
     launch_secrets: SecretSource,
     *,
     registry: CredentialRegistry | None = None,
 ) -> tuple["BottlePlan", list[CredEntry]]:
-    """Mint all `credentials:` block entries that need live values.
+    """Obtain all `credentials:` block entries that need live values.
 
     - `source: secret` token and aws credentials are skipped: they already
       resolve from the host secrets store via `EgressTokenSecrets._route_refs`.
       Their values are still collected for `@label` references.
     - `source: secret, kind: ssh-key` has no such path (git-gate reads the key
-      from a file), so it is minted here like every other source.
-    - Token values go into `plan.minted_cred_values` so `egress_secrets` can
+      from a file), so it is obtained here like every other source.
+    - Token values go into `plan.obtained_cred_values` so `egress_secrets` can
       find them when `launch()` calls `registration_tokens()`; ssh-key values
-      go into `plan.minted_ssh_keys` for git-gate to write as key files.
+      go into `plan.obtained_ssh_keys` for git-gate to write as key files.
     - Settings values of the form `@label` are resolved to the value of the
       credential named `label`, which must come earlier in the block
       (declaration order; unknown labels and cycles fail at manifest load).
@@ -98,7 +98,7 @@ def mint_cred_block(
     - The returned `cred_entries` list is passed to `CredentialRenewer.add()`
       after the bottle is running.
     - `launch_secrets` (the launch-time `LaunchSecrets` with `request.answers`)
-      is used for `mint()`; renewal uses a fresh `FileSecrets` so the launch's
+      is used for `obtain()`; renewal uses a fresh `FileSecrets` so the launch's
       transient answers aren't captured.
     """
     reg = registry or default_registry()
@@ -113,10 +113,10 @@ def mint_cred_block(
     resolved_tokens: dict[str, str] = {}
     resolved_all_fields: dict[str, dict[str, str]] = {}
 
-    minted_values: dict[str, str] = {}
-    minted_ssh_keys: dict[str, dict[str, str]] = {}
+    obtained_values: dict[str, str] = {}
+    obtained_ssh_keys: dict[str, dict[str, str]] = {}
     readable: dict[str, dict[str, str]] = {}  # label -> fields, for agent_can_read
-    minted_so_far: dict[str, MintedCredential] = {}
+    obtained_so_far: dict[str, LiveCredential] = {}
     cred_entries: list[CredEntry] = []
 
     sorted_labels = _topo_sort({lbl: c.settings for lbl, c in credentials.items()})
@@ -129,21 +129,21 @@ def mint_cred_block(
                                    resolved_all_fields)
             # For source:secret, kind:aws credentials that are used by an
             # aws-sigv4 route: write the per-field synthetic refs so the
-            # EgressTokenSecrets resolver can find them in minted_cred_values.
+            # EgressTokenSecrets resolver can find them in obtained_cred_values.
             if cred.kind == KIND_AWS:
                 token_ref = cred_token_ref(label, cred)
-                _write_aws_subfield_refs(minted_values, token_ref,
+                _write_aws_subfield_refs(obtained_values, token_ref,
                                          resolved_all_fields.get(label, {}))
             # Another credential may name it as its base (`@label`): at launch
-            # and at each renewal, as a minted one would be.
-            as_minted = MintedCredential(cred.kind, dict(resolved_all_fields.get(label, {})),
+            # and at each renewal, as an obtained one would be.
+            as_obtained = LiveCredential(cred.kind, dict(resolved_all_fields.get(label, {})),
                                          None, f"secret:{label}")
-            minted_so_far[label] = as_minted
+            obtained_so_far[label] = as_obtained
             secret_provider = reg.get("secret")
             if label in referenced and secret_provider is not None:
-                cred_entries.append((label, as_minted, secret_provider, cred.settings,
+                cred_entries.append((label, as_obtained, secret_provider, cred.settings,
                                      renewal_secrets, {}))
-            if cred.agent_can_read:  # not minted, but readable as any other
+            if cred.agent_can_read:  # not live, but readable as any other
                 readable[label] = dict(resolved_all_fields.get(label, {}))
                 log.warn(f"credential {label!r}: agent_can_read is set; "
                          "the real credential value will be readable inside the bottle")
@@ -154,47 +154,47 @@ def mint_cred_block(
             continue
 
         settings = _resolve_settings(cred.settings, resolved_tokens, resolved_all_fields)
-        minted = provider.mint(label, identity, settings, launch_secrets,
-                               minted_creds=minted_so_far)
-        minted_so_far[label] = minted
-        resolved_all_fields[label] = dict(minted.values)
+        live = provider.obtain(label, identity, settings, launch_secrets,
+                               obtained=obtained_so_far)
+        obtained_so_far[label] = live
+        resolved_all_fields[label] = dict(live.values)
 
         token_ref = cred_token_ref(label, cred)
 
         if cred.kind == KIND_TOKEN:
-            token_val = minted.values.get("token", "")
+            token_val = live.values.get("token", "")
             resolved_tokens[label] = token_val
-            minted_values[token_ref] = token_val
+            obtained_values[token_ref] = token_val
         elif cred.kind == KIND_AWS:
             # For aws-sigv4 routes: write per-field synthetic refs into
-            # minted_cred_values so EgressTokenSecrets can resolve
+            # obtained_cred_values so EgressTokenSecrets can resolve
             # __cred__LABEL__akid, __cred__LABEL__secret, __cred__LABEL__session.
-            _write_aws_subfield_refs(minted_values, token_ref, dict(minted.values))
+            _write_aws_subfield_refs(obtained_values, token_ref, dict(live.values))
         elif cred.kind == KIND_SSH_KEY:
-            minted_ssh_keys[label] = dict(minted.values)
+            obtained_ssh_keys[label] = dict(live.values)
 
         if cred.agent_can_read:
-            if not minted.readable:
+            if not live.readable:
                 raise ValueError(
                     f"credential {label!r}: agent_can_read is set, but its issuer doesn't "
                     "let the agent read it (the admin host's minter policy says "
                     "agent_can_read: false)")
-            readable[label] = dict(minted.values)
+            readable[label] = dict(live.values)
             log.warn(
                 f"credential {label!r}: agent_can_read is set; "
                 "the real credential value will be readable inside the bottle"
             )
 
-        slots = _build_slots(plan.egress_plan.token_env_map, token_ref, minted)
-        cred_entries.append((label, minted, provider, settings, renewal_secrets, slots))
+        slots = _build_slots(plan.egress_plan.token_env_map, token_ref, live)
+        cred_entries.append((label, live, provider, settings, renewal_secrets, slots))
 
-    if not minted_values and not minted_ssh_keys and not cred_entries and not readable:
+    if not obtained_values and not obtained_ssh_keys and not cred_entries and not readable:
         return plan, []
 
     updated = dataclasses.replace(
         plan,
-        minted_cred_values={**plan.minted_cred_values, **minted_values},
-        minted_ssh_keys={**plan.minted_ssh_keys, **minted_ssh_keys},
+        obtained_cred_values={**plan.obtained_cred_values, **obtained_values},
+        obtained_ssh_keys={**plan.obtained_ssh_keys, **obtained_ssh_keys},
         readable_cred_values={**plan.readable_cred_values, **readable},
     )
     return updated, cred_entries
@@ -232,7 +232,7 @@ def _resolve_settings(
 
     Single-field credentials (token): replaced with the token value.
     Multi-field credentials (aws): the `@label` is preserved so the provider
-    can look up the full object via `minted_creds`. An unknown label passes
+    can look up the full object via `obtained`. An unknown label passes
     through unchanged (manifest validation has already refused it); a leading
     `@@` becomes `@`."""
     out: dict[str, object] = {}
@@ -246,7 +246,7 @@ def _resolve_settings(
                 if len(fields) == 1:
                     out[key] = next(iter(fields.values()), "")
                 else:
-                    # Multi-field credential: preserve @label for minted_creds lookup.
+                    # Multi-field credential: preserve @label for obtained lookup.
                     out[key] = value
             else:
                 out[key] = value
@@ -258,11 +258,11 @@ def _resolve_settings(
 
 
 def _write_aws_subfield_refs(
-    minted_values: dict[str, str],
+    obtained_values: dict[str, str],
     token_ref: str,
     fields: Mapping[str, str],
 ) -> None:
-    """Write per-field synthetic refs for an aws credential into minted_values.
+    """Write per-field synthetic refs for an aws credential into obtained_values.
 
     For token_ref = "__cred__aws-dev" this writes:
       "__cred__aws-dev__akid"    = access_key_id value
@@ -272,27 +272,27 @@ def _write_aws_subfield_refs(
     These are what egress_token_env_map maps the EGRESS_TOKEN_N_AKID/SECRET/SESSION
     slots to, so EgressTokenSecrets can resolve them.
     """
-    minted_values[f"{token_ref}__akid"] = fields.get("access_key_id", "")
-    minted_values[f"{token_ref}__secret"] = fields.get("secret_access_key", "")
-    minted_values[f"{token_ref}__session"] = fields.get("session_token", "")
+    obtained_values[f"{token_ref}__akid"] = fields.get("access_key_id", "")
+    obtained_values[f"{token_ref}__secret"] = fields.get("secret_access_key", "")
+    obtained_values[f"{token_ref}__session"] = fields.get("session_token", "")
 
 
 def _build_slots(
     token_env_map: dict[str, str],
     token_ref: str,
-    minted: MintedCredential,
+    live: LiveCredential,
 ) -> dict[str, tuple[str, ...]]:
-    """The `EGRESS_TOKEN_N` slots that carry each of `minted.values`'s fields.
+    """The `EGRESS_TOKEN_N` slots that carry each of `live.values`'s fields.
 
     For kind:aws, the token_env_map has synthetic sub-ref entries
     (e.g. __cred__aws-dev__akid → EGRESS_TOKEN_0_AKID). Match each field
     to its sub-ref slot instead of trying to match the base token_ref.
     """
-    if minted.kind == KIND_AWS:
+    if live.kind == KIND_AWS:
         # Synthetic sub-refs: __cred__LABEL__akid/secret/session
         from ...egress.service import AWS_FIELD_SUFFIXES as FIELD_TO_SUFFIX  # pylint: disable=import-outside-toplevel
         out: dict[str, tuple[str, ...]] = {}
-        for field_name in minted.values:
+        for field_name in live.values:
             suffix = FIELD_TO_SUFFIX.get(field_name)
             if suffix is None:
                 continue
@@ -308,11 +308,11 @@ def _build_slots(
     matching = tuple(slot for slot, ref in token_env_map.items() if ref == token_ref)
     if not matching:
         return {}
-    return {field: matching for field in minted.values}
+    return {field: matching for field in live.values}
 
 
 def _rewrite_cred_key_files(
-    slug: str, entry: Any, minted: MintedCredential,
+    slug: str, entry: Any, live: LiveCredential,
 ) -> None:
     """Re-write the SSH key file(s) for a credential-backed git-gate repo after
     a daemon restart.  `entry.git_entry_names` names the repos; each gets a
@@ -320,9 +320,9 @@ def _rewrite_cred_key_files(
     git_names = getattr(entry, "git_entry_names", ())
     if not git_names:
         return
-    private_key = minted.values.get("private_key", "")
+    private_key = live.values.get("private_key", "")
     if not private_key:
-        log.warn(f"bottle {slug}: credential {entry.label!r} minted no private_key; "
+        log.warn(f"bottle {slug}: credential {entry.label!r} obtained no private_key; "
                  f"git-gate repos {list(git_names)} may lose SSH access after restart")
         return
     from ...bottle_state import git_gate_state_dir  # pylint: disable=import-outside-toplevel
@@ -368,7 +368,7 @@ def recredential_block(
     registry: CredentialRegistry | None = None,
     readable_push: Callable[[str, str, dict[str, str]], None] | None = None,
 ) -> None:
-    """Re-mint a re-adopted bottle's `credentials:` block and register them."""
+    """Re-obtain a re-adopted bottle's `credentials:` block and register them."""
     # pylint: disable=import-outside-toplevel
     from ...backend import adoption
     from ...credentials import default_registry as _reg
@@ -382,7 +382,7 @@ def recredential_block(
     try:
         bottle = backend.attach_adopted(record.id, adopted)
     except Exception as e:  # pylint: disable=broad-exception-caught
-        log.warn(f"bottle {record.id}: can't re-mint its credentials: {e}")
+        log.warn(f"bottle {record.id}: can't re-obtain its credentials: {e}")
         return
     if bottle is None:
         return
@@ -392,7 +392,7 @@ def recredential_block(
     cred_entries = []
     entries_by_label = {e.label: e for e in adopted.cred_block.entries}
     sorted_labels = _topo_sort({lbl: e.settings for lbl, e in entries_by_label.items()})
-    minted_so_far: dict[str, MintedCredential] = {}
+    obtained_so_far: dict[str, LiveCredential] = {}
     resolved_tokens: dict[str, str] = {}
     resolved_all_fields: dict[str, dict[str, str]] = {}
     readable: set[str] = set()
@@ -401,7 +401,7 @@ def recredential_block(
         provider = reg.get(entry.source)
         if provider is None:
             log.warn(f"bottle {record.id}: credential {entry.label!r}: "
-                     f"unknown source {entry.source!r}; skipping re-mint")
+                     f"unknown source {entry.source!r}; skipping re-obtain")
             continue
         try:
             # `@label` settings resolved as at launch; a `secret` takes its
@@ -409,15 +409,15 @@ def recredential_block(
             settings = _resolve_settings(entry.settings, resolved_tokens, resolved_all_fields)
             if entry.source == "secret":
                 settings = {**settings, "kind": entry.kind}
-            minted = provider.mint(entry.label, record.id, settings, secrets,
-                                   minted_creds=minted_so_far)
-            minted_so_far[label] = minted
-            resolved_all_fields[label] = dict(minted.values)
+            live = provider.obtain(entry.label, record.id, settings, secrets,
+                                   obtained=obtained_so_far)
+            obtained_so_far[label] = live
+            resolved_all_fields[label] = dict(live.values)
             if entry.kind == KIND_TOKEN:
-                resolved_tokens[label] = minted.values.get("token", "")
+                resolved_tokens[label] = live.values.get("token", "")
             if entry.kind == KIND_SSH_KEY:
-                _rewrite_cred_key_files(record.id, entry, minted)
-            slots = {slot: minted.values.get(field_name, "")
+                _rewrite_cred_key_files(record.id, entry, live)
+            slots = {slot: live.values.get(field_name, "")
                      for field_name, slot_list in entry.slots.items() for slot in slot_list}
             if slots:  # at once: the credential's parts, never some old and some new
                 push(adopted.registry_id, slots, env_var_secret)
@@ -425,14 +425,14 @@ def recredential_block(
                 # The orchestrator kept them in memory; give them again.
                 readable.add(entry.label)
                 try:
-                    readable_push(adopted.registry_id, entry.label, dict(minted.values))
+                    readable_push(adopted.registry_id, entry.label, dict(live.values))
                 except Exception as e:  # pylint: disable=broad-exception-caught  # renewal pushes again
                     log.warn(f"bottle {record.id}: couldn't push readable credential "
                              f"{entry.label!r}: {e}")
-            cred_entries.append((entry.label, minted, provider, settings,
+            cred_entries.append((entry.label, live, provider, settings,
                                  secrets, {k: tuple(v) for k, v in entry.slots.items()}))
         except Exception as e:  # pylint: disable=broad-exception-caught
-            log.warn(f"bottle {record.id}: couldn't re-mint credential {entry.label!r}: {e}")
+            log.warn(f"bottle {record.id}: couldn't re-obtain credential {entry.label!r}: {e}")
     if cred_entries:
         cred_renewer.add(record.id, adopted.registry_id, env_var_secret, cred_entries,
                          readable_labels=frozenset(readable))
@@ -444,12 +444,12 @@ def audit_cred_entries(
     identity: str,
     activation: str,
 ) -> None:
-    """Emit `credential.minted` audit events for each newly minted entry."""
-    for lbl, minted, prov, *_ in cred_entries:
+    """Emit `credential.obtained` audit events for each newly obtained entry."""
+    for lbl, live, prov, *_ in cred_entries:
         audit.credential_event(
-            "credential.minted", bottle=identity, activation=activation,
-            harness="credentials", label=lbl, cred_kind=minted.kind,
-            source=prov.source, principal=minted.principal)
+            "credential.obtained", bottle=identity, activation=activation,
+            harness="credentials", label=lbl, cred_kind=live.kind,
+            source=prov.source, principal=live.principal)
 
 
 def push_readable_credential(bottle_id: str, label: str, values: dict[str, str]) -> None:
@@ -470,7 +470,7 @@ def start_cred_block(
     bottle: Any,
     activation: str,
 ) -> None:
-    """After a launch: keep its minted credentials renewed, audit them, and hand
+    """After a launch: keep its obtained credentials renewed, audit them, and hand
     the `agent_can_read` ones' values to the orchestrator for `bb-credential`.
     `plan` may be a stand-in without `readable_cred_values`."""
     readable: Mapping[str, dict[str, str]] = getattr(plan, "readable_cred_values", {})
@@ -486,6 +486,6 @@ def start_cred_block(
 
 
 __all__ = [
-    "CredEntry", "audit_cred_entries", "mint_cred_block", "push_readable_credential",
+    "CredEntry", "audit_cred_entries", "obtain_cred_block", "push_readable_credential",
     "recredential", "recredential_block", "start_cred_block",
 ]

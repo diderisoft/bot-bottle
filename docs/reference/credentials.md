@@ -2,11 +2,11 @@
 
 A bottle's `credentials:` block names each credential once, by a label. Env
 entries, egress routes and git-gate repos then use it as `@label`. The host
-controller mints each one at launch, renews it before it expires and retires
+controller obtains each one at launch, renews it before it expires and retires
 it at teardown (PRD 0097).
 
 Code is in `credentials.py` (the sources), `manifest/credentials.py` (the
-block) and `control/hostctl/cred_mint.py` and `credential_renewer.py` (the
+block) and `control/hostctl/cred_block.py` and `credential_renewer.py` (the
 lifecycle). Plain `secret:NAME` values are in [secrets.md](secrets.md).
 
 ## The block
@@ -100,18 +100,18 @@ Each setting is a bare secrets-file name, not `secret:NAME`.
 | `ssh-key` | `private_key: NAME`, `public_key: NAME` |
 
 A `token` or `aws` credential behaves exactly as a route's
-`auth.value: secret:NAME`. It isn't minted. The gateway's token is read from
+`auth.value: secret:NAME`. It isn't obtained. The gateway's token is read from
 the secrets file as for any route ([secrets.md](secrets.md#route-tokens)).
 
 ### The other sources
 
-| Source | What minting does |
+| Source | What obtaining does |
 |---|---|
 | `host_login` | reads the harness's host login, as `login: host` does ([secrets.md](secrets.md#harness-logins)). A missing login fails the launch. |
 | `file` | reads the file. `~` is expanded. A token is the trimmed content. The public key defaults to the private key's path plus `.pub`, and is empty when that file is missing. |
 | `gitea_deploy_key` | makes an ed25519 key pair and registers the public half on `repo`, titled `bot-bottle:<bottle>:<label>`. Teardown deletes it. `token` is a Gitea token, usually `@label`. |
 | `aws_profile` | runs `aws configure export-credentials --profile <profile> --format process` on the host, with a 30-second timeout. Needs the `aws` CLI. |
-| `aws_role` | calls STS `AssumeRole`, signed with the stdlib. `base: "@label"` names the `aws` credential to call as, minted or `secret`, at launch and at each renewal. A named base that's missing fails. With no `base`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the host controller's environment are used. |
+| `aws_role` | calls STS `AssumeRole`, signed with the stdlib. `base: "@label"` names the `aws` credential to call as, obtained or `secret`, at launch and at each renewal. A named base that's missing fails. With no `base`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the host controller's environment are used. |
 | `vault` | asks the [minter](#the-minter) for its policy entry `label` (default: this credential's label). Works only on the [admin host](#admin-host). |
 
 `aws_role` defaults: `session_name` is the label with `-` as `_`,
@@ -123,6 +123,10 @@ A file `~/.bot-bottle/contrib/<name>/credential_provider.py` that defines a
 `CredentialProvider` subclass adds a source. One with a built-in's `source`
 name replaces the built-in. Its settings aren't checked at load. A plugin that
 fails to load is logged and skipped.
+
+A source implements `obtain()`, which returns a `LiveCredential`. One
+written before 0.1.26 implements `mint()` and uses `MintedCredential`. That
+still works, with a warning.
 
 ## `@label` references
 
@@ -160,16 +164,16 @@ whole credential. Other value forms in a setting (`secret:NAME`, `${VAR}`,
 
 | When | What happens | Audited as |
 |---|---|---|
-| Launch | each credential is minted, dependencies first. A failure fails the launch. | `credential.minted` |
+| Launch | each credential is obtained, dependencies first. A failure fails the launch. | `credential.obtained` |
 | Running | the renewer refreshes credentials before they expire | `credential.renewed`, `credential.renew_failed` |
-| Host controller restart | adopted bottles' credentials are minted again | |
+| Host controller restart | adopted bottles' credentials are obtained again | |
 | Teardown | each credential is retired. A Gitea deploy key is deleted. | `credential.retired` |
 
 The trust prompt lists every credential not from `source: secret` as
 `cred <label> from <where>`. The audit events carry label, kind, source and
 principal, never a value.
 
-### Where minted values go
+### Where obtained values go
 
 | Kind | Goes to |
 |---|---|
@@ -206,7 +210,7 @@ about every 5. A rotated value reaches running bottles that way.
 
 ### After a host controller restart
 
-The host controller re-mints each adopted bottle's credentials from the host
+The host controller obtains again each adopted bottle's credentials from the host
 secrets file and pushes them to the same egress slots. `@label` settings are
 resolved as at launch. It rewrites git-gate key files at mode 0600, then
 registers them for renewal.
@@ -222,7 +226,7 @@ credentials that need a live value are kept:
 - those not from `source: secret` that fill an egress slot
 - every `ssh-key` that backs a git-gate repo
 - every readable credential, whose values the orchestrator holds in memory
-  only. The re-mint gives them to it again, and later renewals push them too.
+  only. Obtaining them again gives them to it again, and later renewals push them too.
 - every credential one of those names in a setting, such as a deploy key's
   Gitea token
 
@@ -269,7 +273,7 @@ The values are dropped when the bottle deregisters.
 
 ## Credential status
 
-The console's `credential_status` query lists a running bottle's minted
+The console's `credential_status` query lists a running bottle's obtained
 credentials, never their values.
 
 | Field | Example |
@@ -282,7 +286,7 @@ credentials, never their values.
 
 The principal names who the credential acts as, such as `host_login:codex`,
 `aws_profile:dev`, `file:<path>`, `gitea_deploy_key:<repo>` or `minter:<label>`.
-`source: secret` credentials aren't minted, so they aren't listed.
+`source: secret` credentials aren't obtained, so they aren't listed.
 
 ## Admin host
 
@@ -368,7 +372,7 @@ edits it yet.
 | `agent_can_read` | whether a bottle may set `agent_can_read` on it. A launch asking to read one the policy doesn't allow fails. |
 | `why` | a note for people |
 
-A `vault` credential is minted on this host by reading the policy, checking
+A `vault` credential is obtained on this host by reading the policy, checking
 `allow_hosts` against this host's node id, then reading the source. The
 bottle is on this host, so this host is the one asking. A host without a node
 id (no `remote` extra) matches only `"*"`. The result is a `token` with no

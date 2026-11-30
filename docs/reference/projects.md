@@ -20,7 +20,7 @@ A project bottle always needs trust.
 - The trust prompt lists every host and secret the bottle touches, including
   what it inherits through `extends`. So a cloned repo can't send a credential
   to another host without you seeing it first.
-- It also lists each [`credentials:`](credentials.md) entry the bottle mints,
+- It also lists each [`credentials:`](credentials.md) entry the bottle obtains,
   other than a plain `secret`, with where it starts from.
 - A project bottle can't use a host-only credential source, such as `vault`,
   and can't set `agent_can_read`.

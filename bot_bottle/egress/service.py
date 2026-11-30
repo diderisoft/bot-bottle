@@ -136,7 +136,7 @@ def egress_manifest_routes(
         # Resolve an `@label` credential ref to the token_ref the egress plan uses.
         # For `source: secret` / `kind: token` this is the existing secret name
         # (backward-compatible). For everything else it is `__cred__<label>`, a
-        # synthetic name the host controller populates at mint time.
+        # synthetic name the host controller populates at obtain time.
         token_ref = r.TokenRef
         if r.CredLabel:
             cred = bottle.credentials.get(r.CredLabel)
@@ -175,7 +175,7 @@ def cred_token_ref(label: str, cred: "ManifestCredential | None") -> str:
     gateway behaviour is identical to `auth.value: secret:NAME`. For every
     other source (host_login, aws_role, …) it is `__cred__<label>`,
     a synthetic key the host controller writes into the EgressTokenSecrets at
-    launch from the minted value.
+    launch from the obtained value.
     """
     if cred is not None and cred.source == "secret" and cred.kind == "token":
         return str(cred.settings.get("secret", label))

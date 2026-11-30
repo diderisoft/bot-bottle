@@ -9,7 +9,7 @@ from typing import Any
 from unittest import mock
 
 from bot_bottle.credentials import (
-    CredentialProvider, Grant, KIND_AWS, KIND_TOKEN, MintedCredential,
+    CredentialProvider, Grant, KIND_AWS, KIND_TOKEN, LiveCredential,
 )
 from bot_bottle.control.hostctl.credential_renewer import (
     RENEW_BEFORE_FRACTION, MIN_RENEW_BEFORE,
@@ -23,8 +23,8 @@ EXPIRES_24H = NOW + timedelta(hours=24)
 
 
 def _minted(token: str = "tok-0", expires_at: datetime | None = EXPIRES_1H,
-            kind: str = KIND_TOKEN) -> MintedCredential:
-    return MintedCredential(kind, {"token": token}, expires_at, "test")
+            kind: str = KIND_TOKEN) -> LiveCredential:
+    return LiveCredential(kind, {"token": token}, expires_at, "test")
 
 
 class _FakeProvider(CredentialProvider):
@@ -40,10 +40,10 @@ class _FakeProvider(CredentialProvider):
         self.renew_calls = 0
         self.retire_calls = 0
 
-    def mint(self, label: str, bottle_id: str,
-             settings: Mapping[str, object], secrets: object,
-             *, minted_creds: Mapping[str, MintedCredential] | None = None,
-             ) -> MintedCredential:
+    def obtain(self, label: str, bottle_id: str,
+               settings: Mapping[str, object], secrets: object,
+               *, obtained: Mapping[str, LiveCredential] | None = None,
+               ) -> LiveCredential:
         self.mint_calls += 1
         try:
             tok = next(self._tokens)
@@ -51,12 +51,12 @@ class _FakeProvider(CredentialProvider):
             tok = "tok-fallback"
         expires_at = settings.get("expires_at")
         assert expires_at is None or isinstance(expires_at, datetime)
-        return MintedCredential(KIND_TOKEN, {"token": tok}, expires_at, "fake")
+        return LiveCredential(KIND_TOKEN, {"token": tok}, expires_at, "fake")
 
-    def renew(self, label: str, bottle_id: str, current: MintedCredential,
+    def renew(self, label: str, bottle_id: str, current: LiveCredential,
               settings: Mapping[str, object], secrets: object,
-              *, minted_creds: Mapping[str, MintedCredential] | None = None,
-              ) -> MintedCredential:
+              *, obtained: Mapping[str, LiveCredential] | None = None,
+              ) -> LiveCredential:
         self.renew_calls += 1
         if self._fail_renew:
             raise RuntimeError("simulated renew failure")
@@ -66,9 +66,9 @@ class _FakeProvider(CredentialProvider):
             tok = "tok-renewed"
         expires_at = settings.get("expires_at")
         assert expires_at is None or isinstance(expires_at, datetime)
-        return MintedCredential(KIND_TOKEN, {"token": tok}, expires_at, "fake")
+        return LiveCredential(KIND_TOKEN, {"token": tok}, expires_at, "fake")
 
-    def retire(self, label: str, bottle_id: str, current: MintedCredential) -> None:
+    def retire(self, label: str, bottle_id: str, current: LiveCredential) -> None:
         self.retire_calls += 1
 
     def describe(self, settings: Mapping[str, object]) -> Grant:
@@ -124,7 +124,7 @@ class TestShouldRenew(unittest.TestCase):
 
     def _entry(self, issued_at: datetime, expires_at: datetime | None,
                provider: _FakeProvider | None = None) -> _CredEntry:
-        cred = MintedCredential(KIND_TOKEN, {"token": "t"}, expires_at, "fake")
+        cred = LiveCredential(KIND_TOKEN, {"token": "t"}, expires_at, "fake")
         return _CredEntry(
             label="x", cred=cred, issued_at=issued_at,
             provider=provider or _FakeProvider(),
@@ -189,9 +189,9 @@ class TestCredentialRenewerAddRemove(unittest.TestCase):
 
 class TestCredentialRenewerRenewAll(unittest.TestCase):
 
-    def _near_expiry_minted(self, tok: str = "old") -> MintedCredential:
+    def _near_expiry_minted(self, tok: str = "old") -> LiveCredential:
         # expires in 2 min from NOW → within MIN_RENEW_BEFORE(10 min)
-        return MintedCredential(KIND_TOKEN, {"token": tok},
+        return LiveCredential(KIND_TOKEN, {"token": tok},
                                 NOW + timedelta(minutes=2), "fake")
 
     def test_renew_pushed_to_slot(self) -> None:
@@ -207,7 +207,7 @@ class TestCredentialRenewerRenewAll(unittest.TestCase):
         renewer, pushed = _make_renewer()
         prov = _FakeProvider(tokens=["new-tok"])
         # expires in 6 hours → well outside renew window
-        minted = MintedCredential(KIND_TOKEN, {"token": "orig"},
+        minted = LiveCredential(KIND_TOKEN, {"token": "orig"},
                                   NOW + timedelta(hours=6), "fake")
         renewer.add("b1", "reg1", "evsec",
                     [("tk", minted, prov, {}, None, {"token": ("SLOT0",)})])  # type: ignore[arg-type]
@@ -232,7 +232,7 @@ class TestCredentialRenewerRenewAll(unittest.TestCase):
         renewer, pushed = _make_renewer()
         prov = _FakeProvider(tokens=["same"])
         # issuing same token → no push
-        near = MintedCredential(KIND_TOKEN, {"token": "same"},
+        near = LiveCredential(KIND_TOKEN, {"token": "same"},
                                 NOW + timedelta(minutes=2), "fake")
         renewer.add("b1", "reg1", "evsec",
                     [("tk", near, prov, {}, None, {"token": ("SLOT0",)})])  # type: ignore[arg-type]
@@ -254,10 +254,10 @@ class TestCredentialRenewerRenewAll(unittest.TestCase):
     def test_an_aws_credentials_parts_are_pushed_together(self) -> None:
         # Apart, a request signed between two pushes would mix old and new.
         renewer, pushed = _make_renewer()
-        old = MintedCredential(KIND_AWS, {"access_key_id": "A1", "secret_access_key": "S1",
+        old = LiveCredential(KIND_AWS, {"access_key_id": "A1", "secret_access_key": "S1",
                                           "session_token": "T1"},
                                NOW + timedelta(minutes=2), "fake")
-        fresh = MintedCredential(KIND_AWS, {"access_key_id": "A2", "secret_access_key": "S2",
+        fresh = LiveCredential(KIND_AWS, {"access_key_id": "A2", "secret_access_key": "S2",
                                             "session_token": "T2"},
                                  NOW + timedelta(hours=1), "fake")
         prov = mock.Mock(source="assume-role")
@@ -272,9 +272,9 @@ class TestCredentialRenewerRenewAll(unittest.TestCase):
     def test_renewal_is_given_the_bottles_other_credentials(self) -> None:
         # An assume_role renews as its base, as at launch.
         renewer, _pushed = _make_renewer()
-        base = MintedCredential(KIND_AWS, {"access_key_id": "B", "secret_access_key": "S"},
+        base = LiveCredential(KIND_AWS, {"access_key_id": "B", "secret_access_key": "S"},
                                 None, "secret:base")
-        old = MintedCredential(KIND_AWS, {"access_key_id": "A1", "secret_access_key": "S1"},
+        old = LiveCredential(KIND_AWS, {"access_key_id": "A1", "secret_access_key": "S1"},
                                NOW + timedelta(minutes=2), "fake")
         prov = mock.Mock(source="aws_role")
         prov.renew.return_value = old
@@ -284,7 +284,7 @@ class TestCredentialRenewerRenewAll(unittest.TestCase):
             ("role", old, prov, {"base": "@base"}, None, {}),  # type: ignore[arg-type]
         ])
         renewer.renew_all()
-        self.assertIs(base, prov.renew.call_args.kwargs["minted_creds"]["base"])
+        self.assertIs(base, prov.renew.call_args.kwargs["obtained"]["base"])
         # A secret kept as a base isn't one the console lists.
         self.assertEqual(["role"], [c["label"] for c in renewer.status_for("b1")])
 
@@ -292,10 +292,10 @@ class TestCredentialRenewerRenewAll(unittest.TestCase):
         # Temporary keys renewed as long-term ones: the old session token
         # kept would spoil every request.
         renewer, pushed = _make_renewer()
-        old = MintedCredential(KIND_AWS, {"access_key_id": "A1", "secret_access_key": "S1",
+        old = LiveCredential(KIND_AWS, {"access_key_id": "A1", "secret_access_key": "S1",
                                           "session_token": "T1"},
                                NOW + timedelta(minutes=2), "fake")
-        fresh = MintedCredential(KIND_AWS, {"access_key_id": "A2", "secret_access_key": "S2"},
+        fresh = LiveCredential(KIND_AWS, {"access_key_id": "A2", "secret_access_key": "S2"},
                                  None, "fake")
         prov = mock.Mock(source="aws_profile")
         prov.renew.return_value = fresh
@@ -408,12 +408,12 @@ class TestHostLoginProvider(unittest.TestCase):
     def test_mint_missing_harness_raises(self) -> None:
         p = self._get_provider()
         with self.assertRaises(ValueError, msg="requires 'harness'"):
-            p.mint("my-cred", "b1", {}, None)  # type: ignore[arg-type]
+            p.obtain("my-cred", "b1", {}, None)  # type: ignore[arg-type]
 
     def test_mint_unknown_harness_raises(self) -> None:
         p = self._get_provider()
         with self.assertRaises(ValueError):
-            p.mint("my-cred", "b1", {"harness": "no-such-harness"}, None)  # type: ignore[arg-type]
+            p.obtain("my-cred", "b1", {"harness": "no-such-harness"}, None)  # type: ignore[arg-type]
 
     def test_mint_calls_read_host_login(self) -> None:
         p = self._get_provider()
@@ -422,7 +422,7 @@ class TestHostLoginProvider(unittest.TestCase):
         fake_provider.read_host_login.return_value = ("my-token", expires)
 
         with mock.patch("bot_bottle.agent_provider.get_provider", return_value=fake_provider):
-            result = p.mint("my-cred", "b1", {"harness": "claude"}, None)  # type: ignore[arg-type]
+            result = p.obtain("my-cred", "b1", {"harness": "claude"}, None)  # type: ignore[arg-type]
 
         self.assertEqual(result.kind, KIND_TOKEN)
         self.assertEqual(result.values["token"], "my-token")
@@ -437,7 +437,7 @@ class TestHostLoginProvider(unittest.TestCase):
 
         with mock.patch("bot_bottle.agent_provider.get_provider", return_value=fake_provider):
             with self.assertRaises(ValueError, msg="host login"):
-                p.mint("my-cred", "b1", {"harness": "claude"}, None)  # type: ignore[arg-type]
+                p.obtain("my-cred", "b1", {"harness": "claude"}, None)  # type: ignore[arg-type]
 
     def test_mint_not_implemented_reraises(self) -> None:
         p = self._get_provider()
@@ -446,7 +446,7 @@ class TestHostLoginProvider(unittest.TestCase):
 
         with mock.patch("bot_bottle.agent_provider.get_provider", return_value=fake_provider):
             with self.assertRaises(ValueError, msg="host login"):
-                p.mint("my-cred", "b1", {"harness": "some-harness"}, None)  # type: ignore[arg-type]
+                p.obtain("my-cred", "b1", {"harness": "some-harness"}, None)  # type: ignore[arg-type]
 
     def test_describe_no_harness(self) -> None:
         p = self._get_provider()
@@ -478,8 +478,8 @@ class TestHostLoginProvider(unittest.TestCase):
 class TestReadablePush(unittest.TestCase):
     """CredentialRenewer calls readable_push when a readable credential renews."""
 
-    def _near_expiry(self) -> MintedCredential:
-        return MintedCredential(KIND_TOKEN, {"token": "old-tok"},
+    def _near_expiry(self) -> LiveCredential:
+        return LiveCredential(KIND_TOKEN, {"token": "old-tok"},
                                 NOW + timedelta(minutes=2), "fake")
 
     def test_readable_push_called_on_renewal(self) -> None:
@@ -538,7 +538,7 @@ class TestReadablePush(unittest.TestCase):
         readable_calls: list[tuple[Any, ...]] = []
         renewer, _ = _make_renewer(readable_push=_recorder(readable_calls))
         prov = _FakeProvider(tokens=["same-tok"])
-        minted = MintedCredential(KIND_TOKEN, {"token": "same-tok"},
+        minted = LiveCredential(KIND_TOKEN, {"token": "same-tok"},
                                   NOW + timedelta(minutes=2), "fake")
         renewer.add("b1", "reg1", "evsec",
                     [("lbl", minted, prov, {}, None, {})],  # type: ignore[arg-type]
@@ -554,7 +554,7 @@ class TestStatusFor(unittest.TestCase):
         self.assertEqual([], renewer.status_for("no-such-bottle"))
 
     def test_returns_metadata_no_values(self) -> None:
-        from bot_bottle.credentials import KIND_AWS, MintedCredential as MC
+        from bot_bottle.credentials import KIND_AWS, LiveCredential as MC
         minted = MC(KIND_AWS, {"access_key_id": "AKIA…", "secret_access_key": "SECRET"},
                     EXPIRES_1H, "arn:aws:iam::123:role/r")
         renewer, _ = _make_renewer()
@@ -584,7 +584,7 @@ class TestStatusFor(unittest.TestCase):
         self.assertIsNone(result[0]["expires_at"])
 
     def test_multiple_credentials(self) -> None:
-        from bot_bottle.credentials import KIND_AWS, MintedCredential as MC
+        from bot_bottle.credentials import KIND_AWS, LiveCredential as MC
         c1 = _minted("tok-a")
         c2 = MC(KIND_AWS, {"access_key_id": "X", "secret_access_key": "Y"}, None, "role-b")
         renewer, _ = _make_renewer()
