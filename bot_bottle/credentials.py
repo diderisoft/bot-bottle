@@ -12,7 +12,7 @@ Kind constants name what a minted credential is:
 - `ssh-key` — `private_key`, `public_key`: only git-gate uses it.
 
 Built-in sources: `secret`, `prompt`, `host_login`, `file`,
-`gitea_deploy_key`, `assume_role`, `profile`.
+`gitea_deploy_key`, `aws_role`, `aws_profile`.
 """
 
 from __future__ import annotations
@@ -394,15 +394,15 @@ class _ProfileProvider(CredentialProvider):
     """AWS credentials from a named profile on the host.
 
     `profile: NAME` reads from `~/.aws/credentials` / `~/.aws/config` via
-    the AWS CLI. Unlike `assume_role`, no new session is created; the profile's
+    the AWS CLI. Unlike `aws_role`, no new session is created; the profile's
     credentials (which may themselves be from SSO or a `credential_process`)
     are read directly. `renew` re-reads the profile.
 
     Not `project_definable`: a whole profile gives full access; use
-    `assume_role` with a narrow role instead.
+    `aws_role` with a narrow role instead.
     """
 
-    source = "profile"
+    source = "aws_profile"
     kinds = (KIND_AWS,)
     project_definable = False
 
@@ -412,7 +412,7 @@ class _ProfileProvider(CredentialProvider):
              ) -> MintedCredential:
         profile = str(settings.get("profile", "")).strip()
         if not profile:
-            raise ValueError(f"credential {label!r}: source 'profile' requires 'profile: NAME'")
+            raise ValueError(f"credential {label!r}: source 'aws_profile' requires 'profile: NAME'")
         cmd = ["aws", "configure", "export-credentials",
                "--profile", profile, "--format", "process"]
         try:
@@ -437,7 +437,7 @@ class _ProfileProvider(CredentialProvider):
         }
         if "SessionToken" in creds:
             values["session_token"] = creds["SessionToken"]
-        return MintedCredential(KIND_AWS, values, expires_at, f"profile:{profile}")
+        return MintedCredential(KIND_AWS, values, expires_at, f"aws_profile:{profile}")
 
     def describe(self, settings: Mapping[str, object]) -> Grant:
         profile = settings.get("profile", "?")
@@ -593,7 +593,7 @@ class _AssumeRoleProvider(CredentialProvider):
       region: us-east-1      — STS regional endpoint (default: global us-east-1).
     """
 
-    source = "assume_role"
+    source = "aws_role"
     kinds = (KIND_AWS,)
     project_definable = True
 
@@ -606,7 +606,7 @@ class _AssumeRoleProvider(CredentialProvider):
 
         role_arn = str(settings.get("role_arn", ""))
         if not role_arn:
-            raise ValueError(f"credential {label!r}: source 'assume_role' requires 'role_arn'")
+            raise ValueError(f"credential {label!r}: source 'aws_role' requires 'role_arn'")
 
         session_name = str(settings.get("session_name", "") or label).replace("-", "_")
         duration = int(str(settings.get("duration_seconds") or 3600))
@@ -633,7 +633,7 @@ class _AssumeRoleProvider(CredentialProvider):
             session_token = os.environ.get("AWS_SESSION_TOKEN") or None
             if not access_key_id or not secret_access_key:
                 raise ValueError(
-                    f"credential {label!r}: source 'assume_role' needs a 'base: @label' "
+                    f"credential {label!r}: source 'aws_role' needs a 'base: @label' "
                     f"pointing to an aws credential, or AWS_ACCESS_KEY_ID / "
                     f"AWS_SECRET_ACCESS_KEY in the environment"
                 )
@@ -652,7 +652,7 @@ class _AssumeRoleProvider(CredentialProvider):
             "session_token": str(result["session_token"]),
         }
         return MintedCredential(KIND_AWS, values, result["expires_at"],  # type: ignore[arg-type]
-                                f"assume_role:{role_arn}")
+                                f"aws_role:{role_arn}")
 
     def describe(self, settings: Mapping[str, object]) -> Grant:
         role_arn = str(settings.get("role_arn", "?"))
@@ -662,7 +662,7 @@ class _AssumeRoleProvider(CredentialProvider):
             authority="AWS STS",
             scope="",
             lifetime="~1 hour (renewed before expiry)",
-            starts_from=f"assume_role {role_arn}",
+            starts_from=f"aws_role {role_arn}",
         )
 
 

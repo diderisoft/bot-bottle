@@ -111,7 +111,7 @@ class TestCredentialRegistry(unittest.TestCase):
         reg = CredentialRegistry(contrib_root=None)
         self.assertIsNotNone(reg.get("secret"))
         self.assertIsNone(reg.get("prompt"))  # removed: nothing asked for its value
-        self.assertIsNotNone(reg.get("assume_role"))
+        self.assertIsNotNone(reg.get("aws_role"))
 
     def test_unknown_source_returns_none(self):
         reg = CredentialRegistry(contrib_root=None)
@@ -121,7 +121,7 @@ class TestCredentialRegistry(unittest.TestCase):
         reg = CredentialRegistry(contrib_root=None)
         self.assertIn("secret", reg.known_sources())
         self.assertNotIn("prompt", reg.known_sources())
-        self.assertIn("assume_role", reg.known_sources())
+        self.assertIn("aws_role", reg.known_sources())
 
     def test_default_registry_singleton(self):
         import bot_bottle.credentials as mod
@@ -296,7 +296,7 @@ class TestAssumeRoleProvider(unittest.TestCase):
         self.assertIn("hour", g.lifetime)
 
     def test_source_name(self) -> None:
-        self.assertEqual("assume_role", self.provider.source)
+        self.assertEqual("aws_role", self.provider.source)
 
     def test_project_definable(self) -> None:
         self.assertTrue(self.provider.project_definable)

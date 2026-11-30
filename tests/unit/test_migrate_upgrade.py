@@ -43,6 +43,34 @@ class _Host(unittest.TestCase):
 
 
 
+class TestCredentialSources(_Host):
+    """`profile` and `assume_role` were renamed `aws_profile` and `aws_role`
+    after they shipped: the old names load, with a warning, and migrate
+    rewrites them in place."""
+
+    TEXT = ("---\ncredentials:\n  aws-dev:\n    source: profile   # the dev profile\n"
+            "    profile: dev\n  role: {source: assume_role, role_arn: \"arn:aws:iam::1:role/r\","
+            " base: \"@aws-dev\"}\n---\n\nUses source: profile in its prose.\n")
+
+    def test_the_old_names_load_with_a_warning(self) -> None:
+        from bot_bottle.manifest import credentials as mc
+        (self.bottles / "aws.md").write_text(self.TEXT)
+        mc._WARNED_OLD.clear()  # pylint: disable=protected-access
+        with patch("bot_bottle.lib.log.warn") as warn:
+            b, _ = load_bottle_chain("aws", self.dirs)
+        self.assertEqual(("aws_profile", "aws_role"),
+                         (b.credentials["aws-dev"].source, b.credentials["role"].source))
+        said = " ".join(c.args[0] for c in warn.call_args_list)
+        self.assertIn("source 'profile' is now 'aws_profile'", said)
+        self.assertIn("bottles migrate aws", said)
+
+    def test_migrate_renames_them_keeping_the_rest(self) -> None:
+        after = self.migrate(self.TEXT, name="aws")
+        self.assertIn("    source: aws_profile   # the dev profile\n", after)
+        self.assertIn("{source: aws_role, role_arn:", after)
+        self.assertIn("Uses source: profile in its prose.", after)  # the body is left alone
+
+
 class TestEnv(unittest.TestCase):
     def test_a_bare_question_is_left_as_it_is(self) -> None:
         # `?` is now a plain input; nothing rewrites it to `secret:?`.

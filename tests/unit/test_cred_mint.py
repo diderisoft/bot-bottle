@@ -152,7 +152,7 @@ class TestMintCredBlock(unittest.TestCase):
         plan = self._plan(bottle_extra={"credentials": {
             "base": {"source": "secret", "kind": "aws", "access_key_id": "BASE_ID",
                      "secret_access_key": "BASE_SECRET"},
-            "role": {"source": "assume_role", "role_arn": "arn:aws:iam::1:role/r",
+            "role": {"source": "aws_role", "role_arn": "arn:aws:iam::1:role/r",
                      "base": "@base"},
         }})
         sts = {"access_key_id": "R", "secret_access_key": "RS", "session_token": "RT",
@@ -366,7 +366,7 @@ class TestCredBlockFor(unittest.TestCase):
         # renewing it and AWS calls failed once it expired.
         plan = self._plan(
             bottle_extra={"credentials": {"aws-dev": {
-                "source": "assume_role", "role_arn": "arn:aws:iam::1:role/dev"}}},
+                "source": "aws_role", "role_arn": "arn:aws:iam::1:role/dev"}}},
             token_env_map={"EGRESS_TOKEN_0": "__cred__aws-dev__akid",
                            "EGRESS_TOKEN_0_SECRET": "__cred__aws-dev__secret",
                            "EGRESS_TOKEN_0_SESSION": "__cred__aws-dev__session"},

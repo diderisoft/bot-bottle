@@ -237,18 +237,18 @@ class TestSettingsValueForms(unittest.TestCase):
 
     def test_malformed_at_refused(self) -> None:
         with self.assertRaisesRegex(ManifestError, "'@' must be followed by a credential label"):
-            _creds({"k": {"source": "assume_role", "role_arn": "arn:aws:iam::1:role/r",
+            _creds({"k": {"source": "aws_role", "role_arn": "arn:aws:iam::1:role/r",
                           "session_name": "@BadLabel"}})
 
     def test_double_at_kept_as_written(self) -> None:
         # Unescaped where the value is used (`sigil_ref.literal`), not at load.
-        creds = _creds({"k": {"source": "assume_role", "role_arn": "arn:aws:iam::1:role/r",
+        creds = _creds({"k": {"source": "aws_role", "role_arn": "arn:aws:iam::1:role/r",
                               "session_name": "@@not-a-ref"}})
         self.assertEqual(creds["k"].settings["session_name"], "@@not-a-ref")
 
     def test_reserved_secret_name_refused(self) -> None:
         with self.assertRaisesRegex(ManifestError, "reserved"):
-            _creds({"k": {"source": "assume_role", "role_arn": "secret:BB_HOST_TOKEN"}})
+            _creds({"k": {"source": "aws_role", "role_arn": "secret:BB_HOST_TOKEN"}})
 
 
 class TestFileSettings(unittest.TestCase):
@@ -399,11 +399,11 @@ class TestManifestBottleCredentials(unittest.TestCase):
 class TestAssumeRoleCredentialManifest(unittest.TestCase):
     def test_valid_minimal(self) -> None:
         creds = _creds({"role": {
-            "source": "assume_role",
+            "source": "aws_role",
             "role_arn": "arn:aws:iam::123456789012:role/my-role",
         }})
         c = creds["role"]
-        self.assertEqual("assume_role", c.source)
+        self.assertEqual("aws_role", c.source)
         self.assertEqual("aws", c.kind)
         self.assertEqual("arn:aws:iam::123456789012:role/my-role", c.settings["role_arn"])
 
@@ -411,7 +411,7 @@ class TestAssumeRoleCredentialManifest(unittest.TestCase):
         creds = _creds({
             "base-aws": {"source": "secret", "kind": "aws",
                          "access_key_id": "KEY_ID", "secret_access_key": "KEY_SEC"},
-            "role": {"source": "assume_role",
+            "role": {"source": "aws_role",
                      "role_arn": "arn:aws:iam::123:role/r",
                      "base": "@base-aws"},
         })
@@ -419,7 +419,7 @@ class TestAssumeRoleCredentialManifest(unittest.TestCase):
 
     def test_valid_all_optional_settings(self) -> None:
         creds = _creds({"role": {
-            "source": "assume_role",
+            "source": "aws_role",
             "role_arn": "arn:aws:iam::123:role/r",
             "session_name": "my-sess",
             "duration_seconds": 7200,
@@ -434,12 +434,12 @@ class TestAssumeRoleCredentialManifest(unittest.TestCase):
 
     def test_missing_role_arn_raises(self) -> None:
         with self.assertRaisesRegex(ManifestError, "role_arn"):
-            _creds({"role": {"source": "assume_role"}})
+            _creds({"role": {"source": "aws_role"}})
 
     def test_base_non_at_ref_raises(self) -> None:
         with self.assertRaisesRegex(ManifestError, "base"):
             _creds({"role": {
-                "source": "assume_role",
+                "source": "aws_role",
                 "role_arn": "arn:aws:iam::123:role/r",
                 "base": "secret:SOME_KEY",
             }})
@@ -447,28 +447,28 @@ class TestAssumeRoleCredentialManifest(unittest.TestCase):
     def test_unknown_setting_raises(self) -> None:
         with self.assertRaisesRegex(ManifestError, "unknown setting"):
             _creds({"role": {
-                "source": "assume_role",
+                "source": "aws_role",
                 "role_arn": "arn:aws:iam::123:role/r",
                 "extra": "nope",
             }})
 
     def test_kind_is_aws(self) -> None:
         creds = _creds({"role": {
-            "source": "assume_role",
+            "source": "aws_role",
             "role_arn": "arn:aws:iam::123:role/r",
         }})
         self.assertEqual("aws", creds["role"].kind)
 
     def test_project_definable(self) -> None:
         creds = _creds({"role": {
-            "source": "assume_role",
+            "source": "aws_role",
             "role_arn": "arn:aws:iam::123:role/r",
         }}, project_bottle=True)
-        self.assertEqual("assume_role", creds["role"].source)
+        self.assertEqual("aws_role", creds["role"].source)
 
     def test_base_dep_validated_in_check_cred_refs(self) -> None:
         creds = _creds({"role": {
-            "source": "assume_role",
+            "source": "aws_role",
             "role_arn": "arn:aws:iam::123:role/r",
             "base": "@ghost-cred",
         }})

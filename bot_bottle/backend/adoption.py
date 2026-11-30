@@ -160,7 +160,7 @@ def cred_block_for(plan: "BottlePlan") -> AdoptedCredBlock | None:
 
 def _with_dependencies(entries: list[AdoptedCredEntry], credentials: Mapping[str, Any]) -> None:
     """Add to `entries` the credentials they name by `@label` in a setting (a
-    deploy key's Gitea token, an assume_role's base), transitively: the
+    deploy key's Gitea token, an aws_role's base), transitively: the
     re-mint resolves them first, as the launch did. They fill no slot."""
     # pylint: disable-next=import-outside-toplevel
     from ..manifest.credentials import is_cred_ref, parse_cred_label

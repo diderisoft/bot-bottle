@@ -27,8 +27,8 @@ from .util import ManifestError, as_json_object, as_value_dict
 # Source names whose `kind` is implied (they mint exactly one kind).
 _IMPLIED_KINDS: dict[str, str] = {
     "host_login": KIND_TOKEN,
-    "assume_role": "aws",
-    "profile": "aws",
+    "aws_role": "aws",
+    "aws_profile": "aws",
     "file": "ssh-key",
     "gitea_deploy_key": "ssh-key",
     "vault": KIND_TOKEN,
@@ -36,14 +36,30 @@ _IMPLIED_KINDS: dict[str, str] = {
 }
 
 # Settings accepted for each built-in source (others fail at load).
+# Sources renamed since they shipped (0.1.23): the old name still loads, with
+# a warning, and `bot-bottle bottles migrate` rewrites it (manifest/migrate.py).
+OLD_SOURCES: dict[str, str] = {"profile": "aws_profile", "assume_role": "aws_role"}
+_WARNED_OLD: set[tuple[str, str]] = set()
+
+
+def _warn_old_source(bottle: str, label: str, old: str, new: str) -> None:
+    """Once per bottle and credential: say the source's new name."""
+    if (bottle, label) in _WARNED_OLD:
+        return
+    _WARNED_OLD.add((bottle, label))
+    from ..lib.log import warn  # pylint: disable=import-outside-toplevel
+    warn(f"bottle '{bottle}' credentials.{label}: source '{old}' is now '{new}'; "
+         f"`bot-bottle bottles migrate {bottle}` rewrites it")
+
+
 _SOURCE_SETTINGS: dict[str, frozenset[str]] = {
     "secret": frozenset({"kind", "secret", "access_key_id", "secret_access_key",
                          "session_token", "private_key", "public_key"}),
     "host_login": frozenset({"harness"}),
     "file": frozenset({"path", "private_key_path", "public_key_path"}),
     "gitea_deploy_key": frozenset({"api_url", "token", "repo", "read_only"}),
-    "profile": frozenset({"profile"}),
-    "assume_role": frozenset({"role_arn", "base", "session_name",
+    "aws_profile": frozenset({"profile"}),
+    "aws_role": frozenset({"role_arn", "base", "session_name",
                               "duration_seconds", "external_id", "region"}),
     # `vault`: label (the minter policy label). The host asking is this one,
     # never a setting. No kind: always token.
@@ -91,7 +107,9 @@ class ManifestCredential:
         source_raw = d.get("source")
         if not isinstance(source_raw, str) or not source_raw:
             raise ManifestError(f"{ctx}: 'source' is required")
-        source = source_raw
+        source = OLD_SOURCES.get(source_raw, source_raw)
+        if source != source_raw:
+            _warn_old_source(bottle, label, source_raw, source)
 
         provider = reg.get(source)
         if provider is None:
@@ -172,8 +190,8 @@ class ManifestCredential:
             # sigil expression (secret:NAME, ${VAR}, ?message, @label, literal).
             # source:secret is exempt — its values are always bare secret names.
             settings = dict(as_value_dict(settings, ctx))
-            if source == "assume_role":
-                _check_assume_role_settings(ctx, settings)
+            if source == "aws_role":
+                _check_aws_role_settings(ctx, settings)
 
         # Keep the resolved kind in the settings, so `provider.mint()` (at
         # launch and when a re-adopted bottle is re-minted) receives it even
@@ -344,11 +362,11 @@ def _check_cycles(bottle: str, graph: Mapping[str, frozenset[str]]) -> None:
         dfs(node, [])
 
 
-def _check_assume_role_settings(ctx: str, settings: Mapping[str, object]) -> None:
+def _check_aws_role_settings(ctx: str, settings: Mapping[str, object]) -> None:
     role_arn = settings.get("role_arn")
     if not isinstance(role_arn, str) or not role_arn:
         raise ManifestError(
-            f"{ctx}: source 'assume_role' requires 'role_arn: arn:aws:iam::ACCOUNT:role/NAME'"
+            f"{ctx}: source 'aws_role' requires 'role_arn: arn:aws:iam::ACCOUNT:role/NAME'"
         )
     base = settings.get("base")
     if base is not None and not sigil_ref.is_cred_ref(str(base)):
@@ -401,6 +419,7 @@ def _check_secret_settings(ctx: str, kind: str, settings: Mapping[str, object]) 
 
 
 __all__ = [
+    "OLD_SOURCES",
     "ManifestCredential",
     "check_cred_refs",
     "cred_label",

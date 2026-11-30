@@ -14,7 +14,7 @@ lifecycle). Plain `secret:NAME` values are in [secrets.md](secrets.md).
 ```yaml
 credentials:
   gh-token: {source: secret, secret: GH_PAT}
-  aws-dev: {source: assume_role, role_arn: "arn:aws:iam::123456789012:role/dev"}
+  aws-dev: {source: aws_role, role_arn: "arn:aws:iam::123456789012:role/dev"}
   gitea-pat: {source: secret, secret: GITEA_PAT}
   app-deploy:
     source: gitea_deploy_key
@@ -73,8 +73,8 @@ load.
 | `host_login` | `token` | `harness` (required) | host only | until the host login expires, renewed |
 | `file` | `ssh-key`, `token` | `private_key_path`, optional `public_key_path` (ssh-key), or `path` (token) | host only | doesn't expire |
 | `gitea_deploy_key` | `ssh-key` | `api_url`, `token`, `repo` (all required), `read_only` (default `true`) | allowed | until teardown, then revoked |
-| `profile` | `aws` | `profile` (required) | host only | the profile's, renewed |
-| `assume_role` | `aws` | `role_arn` (required), `base`, `session_name`, `duration_seconds`, `external_id`, `region` | allowed | `duration_seconds`, renewed |
+| `aws_profile` | `aws` | `profile` (required) | host only | the profile's, renewed |
+| `aws_role` | `aws` | `role_arn` (required), `base`, `session_name`, `duration_seconds`, `external_id`, `region` | allowed | `duration_seconds`, renewed |
 | `vault` | `token` | `label` | host only | read again every few minutes |
 
 "Host only" sources spend something personal to the host, such as your login,
@@ -84,6 +84,10 @@ it extends may use them, since the host's operator wrote it.
 
 With `extends:`, credentials merge per label. The child's, or a later
 parent's, wins.
+
+`aws_profile` and `aws_role` were `profile` and `assume_role` until 0.1.24.
+The old names still load, with a warning, and `bot-bottle bottles migrate
+<name>` rewrites them.
 
 ### `secret`
 
@@ -106,11 +110,11 @@ the secrets file as for any route ([secrets.md](secrets.md#route-tokens)).
 | `host_login` | reads the harness's host login, as `login: host` does ([secrets.md](secrets.md#harness-logins)). A missing login fails the launch. |
 | `file` | reads the file. `~` is expanded. A token is the trimmed content. The public key defaults to the private key's path plus `.pub`, and is empty when that file is missing. |
 | `gitea_deploy_key` | makes an ed25519 key pair and registers the public half on `repo`, titled `bot-bottle:<bottle>:<label>`. Teardown deletes it. `token` is a Gitea token, usually `@label`. |
-| `profile` | runs `aws configure export-credentials --profile <profile> --format process` on the host, with a 30-second timeout. Needs the `aws` CLI. |
-| `assume_role` | calls STS `AssumeRole`, signed with the stdlib. `base: "@label"` names the `aws` credential to call as, minted or `secret`, at launch and at each renewal. A named base that's missing fails. With no `base`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the host controller's environment are used. |
+| `aws_profile` | runs `aws configure export-credentials --profile <profile> --format process` on the host, with a 30-second timeout. Needs the `aws` CLI. |
+| `aws_role` | calls STS `AssumeRole`, signed with the stdlib. `base: "@label"` names the `aws` credential to call as, minted or `secret`, at launch and at each renewal. A named base that's missing fails. With no `base`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the host controller's environment are used. |
 | `vault` | asks the [minter](#the-minter) for its policy entry `label` (default: this credential's label). Works only on the [admin host](#admin-host). |
 
-`assume_role` defaults: `session_name` is the label with `-` as `_`,
+`aws_role` defaults: `session_name` is the label with `-` as `_`,
 `duration_seconds` is 3600 and `region` is `us-east-1`, the global endpoint.
 
 ### User sources
@@ -148,7 +152,7 @@ These fail at load:
 
 A credential's settings may use `@label` in any order. Minting follows the
 dependencies. A `token` reference becomes the token's value. A multi-field
-reference stays `@label`, for a source such as `assume_role` that reads the
+reference stays `@label`, for a source such as `aws_role` that reads the
 whole credential. Other value forms in a setting (`secret:NAME`, `${VAR}`,
 `?`) pass the load check but are delivered as written.
 
@@ -272,12 +276,12 @@ credentials, never their values.
 |---|---|
 | `label` | `aws-dev` |
 | `kind` | `aws` |
-| `principal` | `assume_role:arn:aws:iam::123456789012:role/dev` |
+| `principal` | `aws_role:arn:aws:iam::123456789012:role/dev` |
 | `expires_at` | an ISO 8601 time, or none |
 | `agent_can_read` | `false` |
 
 The principal names who the credential acts as, such as `host_login:codex`,
-`profile:dev`, `file:<path>`, `gitea_deploy_key:<repo>` or `minter:<label>`.
+`aws_profile:dev`, `file:<path>`, `gitea_deploy_key:<repo>` or `minter:<label>`.
 `source: secret` credentials aren't minted, so they aren't listed.
 
 ## Admin host

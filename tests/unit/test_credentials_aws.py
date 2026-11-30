@@ -96,18 +96,18 @@ class TestAwsManifestSettings(unittest.TestCase):
 
     def test_assume_role_settings_accepted(self) -> None:
         creds = parse_credentials_block("b", {"aws": {
-            "source": "assume_role", "role_arn": "arn:aws:iam::1:role/R",
+            "source": "aws_role", "role_arn": "arn:aws:iam::1:role/R",
             "base": "@base-aws", "session_name": "s", "duration_seconds": 1800,
             "external_id": "x", "region": "us-west-2"}})
         self.assertEqual(creds["aws"].kind, KIND_AWS)
 
     def test_profile_settings_accepted(self) -> None:
-        creds = parse_credentials_block("b", {"aws": {"source": "profile", "profile": "p"}})
+        creds = parse_credentials_block("b", {"aws": {"source": "aws_profile", "profile": "p"}})
         self.assertEqual(creds["aws"].kind, KIND_AWS)
 
     def test_unknown_setting_refused(self) -> None:
         with self.assertRaises(ManifestError):
-            parse_credentials_block("b", {"aws": {"source": "profile",
+            parse_credentials_block("b", {"aws": {"source": "aws_profile",
                                                   "profile_name": "p"}})
 
 

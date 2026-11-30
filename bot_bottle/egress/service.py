@@ -173,7 +173,7 @@ def cred_token_ref(label: str, cred: "ManifestCredential | None") -> str:
 
     For `source: secret, kind: token` this is the existing secret name so the
     gateway behaviour is identical to `auth.value: secret:NAME`. For every
-    other source (prompt, host_login, assume_role, …) it is `__cred__<label>`,
+    other source (host_login, aws_role, …) it is `__cred__<label>`,
     a synthetic key the host controller writes into the EgressTokenSecrets at
     launch from the minted value.
     """
