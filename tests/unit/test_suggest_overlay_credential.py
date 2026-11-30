@@ -335,7 +335,7 @@ class TestCredentialEdits(_Dirs):
         self.assertNotIn("credentials", (self.host_bottles / "example.md").read_text())
 
     def test_what_a_project_bottle_cant_hold_is_refused_before_writing(self) -> None:
-        for edit in (ProposalCredentialEdit("tok", "vault", {"label": "tok"}),
+        for edit in (ProposalCredentialEdit("tok", "minter", {"credential": "tok"}),
                      ProposalCredentialEdit("tok", "secret", {"secret": "X"},
                                             agent_can_read=True)):
             with self.subTest(source=edit.source), \

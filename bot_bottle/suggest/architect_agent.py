@@ -35,8 +35,8 @@ prose before or after it:
   "credential_edits": [
     {
       "label": "<kebab-label>",
-      "source": "<secret|host_login|file|gitea_deploy_key|aws_profile|aws_role|vault>",
-      "settings": {"<source-key>": "<value>"},
+      "source": "<host|minter>",
+      "settings": {"<key>": "<value>"},
       "agent_can_read": false,
       "bottle": "<./main|bottle-name>",
       "why": "..."
@@ -75,16 +75,19 @@ Rules:
   packages; use `dockerfile` only for multi-step builds. Only built-in
   harnesses (claude, codex, pi) support overlay.
 - credential_edits: propose when the task needs a named credential persisted
-  in a bottle (not just a one-time additions.credentials). `source: secret`
-  reads from the host secrets file (`settings: {secret: SECRET_NAME}`).
+  in a bottle (not just a one-time additions.credentials). `source: host`
+  is from the agent's host, with a `type`: `secret` reads the host secrets
+  file (`settings: {type: secret, secret: SECRET_NAME}`), `login` is the
+  host's Claude, Codex or AWS CLI login (`{type: login, tool: claude}`,
+  `{type: login, tool: aws, profile: dev}`), `file` a file on it. `source:
+  minter` is the account's minter (`settings: {credential: POLICY_LABEL}`).
   `bottle` names the target; omit to default to `./main`.
 - edits: propose when an existing bottle needs new routes, repos or env to
   support this task (the change persists for future runs of that bottle).
-- Prefer `source: vault` (`settings: {label: POLICY_LABEL}`) over `source:
-  secret` when the input says this is the admin host, but only in a
-  host bottle (name it in `bottle`): a project bottle (`./main`) can't use
-  `vault`, nor set `agent_can_read`. Only propose vault credentials the
-  minter policy lists.
+- Prefer `source: minter` over a host secret when the input lists minter
+  credentials, but only in a host bottle (name it in `bottle`): a project
+  bottle (`./main`) can't use it yet, nor set `agent_can_read`. Only propose
+  minter credentials the input lists.
 """
 
 

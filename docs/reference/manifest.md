@@ -112,7 +112,7 @@ point at one with `"@label"`.
 
 ```yaml
 credentials:
-  aws-dev: {source: aws_profile, profile: dev}
+  aws-dev: {source: host, type: login, tool: aws, profile: dev}
 egress:
   routes:
     - host: sts.amazonaws.com

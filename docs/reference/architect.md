@@ -188,7 +188,7 @@ its `label`. With no `bottle` it goes to the project bottle, `./main`. An
 existing entry with that label is kept as it is. The bottle still needs an env
 var or egress auth that names `@label` before the agent gets anything.
 
-The prompt asks for `source: vault` over `source: secret` on an admin host,
+The prompt asks for `source: minter` over a host secret on an admin host,
 in a host bottle, for labels the minter policy lists (see
 [credentials](credentials.md)). The architect's input doesn't yet say whether
 the host is an admin host, or what the minter policy lists.
@@ -253,7 +253,7 @@ check leaves the file untouched and shows why on the review.
 | credential | the entry loads as the manifest loader would load it in that bottle |
 
 The last check applies the manifest's rules for project bottles. A project
-bottle can't use a host-only source such as `vault`, and can't set
+bottle can't use a host-only credential such as a login or `source: minter`, and can't set
 `agent_can_read`.
 
 `settings` can't set `source` or `agent_can_read` because the review's summary

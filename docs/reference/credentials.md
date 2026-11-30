@@ -13,15 +13,11 @@ lifecycle). Plain `secret:NAME` values are in [secrets.md](secrets.md).
 
 ```yaml
 credentials:
-  gh-token: {source: secret, secret: GH_PAT}
-  aws-dev: {source: aws_role, role_arn: "arn:aws:iam::123456789012:role/dev"}
-  gitea-pat: {source: secret, secret: GITEA_PAT}
-  app-deploy:
-    source: gitea_deploy_key
-    api_url: https://git.example.com/api/v1
-    token: "@gitea-pat"
-    repo: acme/app
-    read_only: false
+  gh-token: {source: host, type: secret, secret: GH_PAT}
+  claude:   {source: host, type: login, tool: claude}
+  aws-dev:  {source: host, type: login, tool: aws, profile: dev}
+  ssh-key:  {source: host, type: file, kind: ssh-key, private_key_path: ~/.ssh/id_ed25519}
+  openai:   {source: minter, credential: openai-key}
 
 env:
   GH_TOKEN: "@gh-token"
@@ -32,12 +28,14 @@ egress:
       auth: {type: bearer, value: "@gh-token"}
     - host: s3.us-east-1.amazonaws.com
       auth: {type: aws-sigv4, keys: "@aws-dev"}
+    - host: api.openai.com
+      auth: {type: bearer, value: "@openai"}
 
 git_gate:
   repos:
     app:
       url: ssh://git@git.example.com:2222/acme/app.git
-      key: "@app-deploy"
+      key: "@ssh-key"
       host_key: ssh-ed25519 AAAA...
 ```
 
@@ -48,10 +46,15 @@ reserves a leading `@`.
 | Field | Means |
 |---|---|
 | label (the key) | kebab-case: `a-z`, `0-9` and `-`, starting with a letter |
-| `source` | how it's made. Required. See [Sources](#sources). |
-| `kind` | what it is: `token`, `aws` or `ssh-key`. Usually implied by the source. |
+| `source` | where it comes from: `host` or `minter` ([ADR 0025](../decisions/0025-the-minter-issues-account-credentials.md)). Required. |
+| `type` | for `source: host`: `secret`, `login` or `file`. Required. |
+| `tool` | for `type: login`: `claude`, `codex` or `aws`. Required. |
+| `credential` | for `source: minter`: a label in the [minter's policy](#the-minter). Required. |
+| `kind` | what it is: `token`, `aws` or `ssh-key`. Only for `type: secret` and `type: file`, which can hold more than one. |
 | `agent_can_read` | `true` lets the agent fetch the real value. See [Readable credentials](#readable-credentials). |
-| anything else | the source's settings. Unknown ones fail at load. |
+| anything else | the type's settings, below. Unknown ones fail at load. |
+
+`kind` isn't `tool`: `kind: aws` is AWS keys, `tool: aws` is the AWS login.
 
 ## Kinds
 
@@ -61,33 +64,28 @@ reserves a leading `@`.
 | `aws` | `access_key_id`, `secret_access_key`, optional `session_token` | route `auth` of `type: aws-sigv4` ([gateway.md](gateway.md#aws-sigv4-re-signing)) |
 | `ssh-key` | `private_key`, `public_key` | a git-gate repo's `key:` |
 
-A source that makes one kind implies it. `file` implies `ssh-key`, and
-`secret` defaults to `token`. Naming a kind the source can't make fails at
-load.
+A login's kind follows from its tool: a token for `claude` and `codex`, AWS
+keys for `aws`. A `secret` defaults to `token`, a `file` to `ssh-key`, and a
+minter credential is a token.
 
-## Sources
+## Host credentials
 
-| Source | Kinds | Settings | Project bottles | Lifetime |
+`source: host` is something set up on the host the agent runs on.
+
+| Type | Kinds | Settings | Project bottles | Lifetime |
 |---|---|---|---|---|
 | `secret` | `token`, `aws`, `ssh-key` | see below | allowed | doesn't expire |
-| `host_login` | `token` | `harness` (required) | host only | until the host login expires, renewed |
+| `login`, `tool: claude` or `codex` | `token` | none | host only | the login's, renewed |
+| `login`, `tool: aws` | `aws` | `profile` (default `default`) | host only | the profile's, renewed |
 | `file` | `ssh-key`, `token` | `private_key_path`, optional `public_key_path` (ssh-key), or `path` (token) | host only | doesn't expire |
-| `gitea_deploy_key` | `ssh-key` | `api_url`, `token`, `repo` (all required), `read_only` (default `true`) | allowed | until teardown, then revoked |
-| `aws_profile` | `aws` | `profile` (required) | host only | the profile's, renewed |
-| `aws_role` | `aws` | `role_arn` (required), `base`, `session_name`, `duration_seconds`, `external_id`, `region` | allowed | `duration_seconds`, renewed |
-| `vault` | `token` | `label` | host only | read again every few minutes |
 
-"Host only" sources spend something personal to the host, such as your login,
-a key file or a whole AWS profile. A project's bottle (`./<name>`, the repo's)
-naming one fails at load, as does one setting `agent_can_read`. A host bottle
-it extends may use them, since the host's operator wrote it.
+"Host only" types spend something personal to the host: your login, a key
+file, a whole AWS profile. A project's bottle (`./<name>`, the repo's) naming
+one fails at load, as does one setting `agent_can_read`. A host bottle it
+extends may use them, since the host's operator wrote it.
 
 With `extends:`, credentials merge per label. The child's, or a later
 parent's, wins.
-
-`aws_profile` and `aws_role` were `profile` and `assume_role` until 0.1.24.
-The old names still load, with a warning, and `bot-bottle bottles migrate
-<name>` rewrites them.
 
 ### `secret`
 
@@ -103,19 +101,59 @@ A `token` or `aws` credential behaves exactly as a route's
 `auth.value: secret:NAME`. It isn't obtained. The gateway's token is read from
 the secrets file as for any route ([secrets.md](secrets.md#route-tokens)).
 
-### The other sources
+### What obtaining does
 
-| Source | What obtaining does |
+| Type | Obtaining |
 |---|---|
-| `host_login` | reads the harness's host login, as `login: host` does ([secrets.md](secrets.md#harness-logins)). A missing login fails the launch. |
+| `login`, `claude` or `codex` | reads the host's login for that harness, as `login: host` does ([secrets.md](secrets.md#harness-logins)). A missing login fails the launch. |
+| `login`, `aws` | runs `aws configure export-credentials --profile <profile> --format process` on the host, with a 30-second timeout. Needs the `aws` CLI. |
 | `file` | reads the file. `~` is expanded. A token is the trimmed content. The public key defaults to the private key's path plus `.pub`, and is empty when that file is missing. |
-| `gitea_deploy_key` | makes an ed25519 key pair and registers the public half on `repo`, titled `bot-bottle:<bottle>:<label>`. Teardown deletes it. `token` is a Gitea token, usually `@label`. |
-| `aws_profile` | runs `aws configure export-credentials --profile <profile> --format process` on the host, with a 30-second timeout. Needs the `aws` CLI. |
-| `aws_role` | calls STS `AssumeRole`, signed with the stdlib. `base: "@label"` names the `aws` credential to call as, obtained or `secret`, at launch and at each renewal. A named base that's missing fails. With no `base`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the host controller's environment are used. |
-| `vault` | asks the [minter](#the-minter) for its policy entry `label` (default: this credential's label). Works only on the [admin host](#admin-host). |
 
-`aws_role` defaults: `session_name` is the label with `-` as `_`,
-`duration_seconds` is 3600 and `region` is `us-east-1`, the global endpoint.
+## Minter credentials
+
+`source: minter` names a credential the account's [minter](#the-minter)
+issues, by its label in the minter's policy. The policy says what it is.
+
+| Setting | Project bottles | Lifetime |
+|---|---|---|
+| `credential` | host only, for now | read again every few minutes |
+
+It works only on the [admin host](#admin-host) for now. Agent hosts will ask
+the admin host's minter over iroh (PRD 0135, design repo).
+
+## Made on the host, for now
+
+Two sources make a new credential per bottle on the host itself. They move to
+the minter's policy next (ADR 0025), and are named directly until then:
+
+| Source | Kinds | Settings | Project bottles | Lifetime |
+|---|---|---|---|---|
+| `aws_role` | `aws` | `role_arn` (required), `base`, `session_name`, `duration_seconds`, `external_id`, `region` | allowed | `duration_seconds`, renewed |
+| `gitea_deploy_key` | `ssh-key` | `api_url`, `token`, `repo` (all required), `read_only` (default `true`) | allowed | until teardown, then revoked |
+
+- `aws_role` calls STS `AssumeRole`, signed with the stdlib. `base: "@label"`
+  names the `aws` credential to call as, at launch and at each renewal. A
+  named base that's missing fails. With no `base`, `AWS_ACCESS_KEY_ID` and
+  `AWS_SECRET_ACCESS_KEY` from the host controller's environment are used.
+  Defaults: `session_name` is the label with `-` as `_`, `duration_seconds`
+  is 3600, and `region` is `us-east-1`.
+- `gitea_deploy_key` makes an ed25519 key pair and registers the public half
+  on `repo`, titled `bot-bottle:<bottle>:<label>`. Teardown deletes it.
+  `token` is a Gitea token, usually `@label`.
+
+## Old source names
+
+These load, with a warning naming the current form, and `bot-bottle bottles
+migrate <name>` rewrites them:
+
+| Before | Now |
+|---|---|
+| `source: secret` | `source: host, type: secret` |
+| `source: host_login, harness: H` | `source: host, type: login, tool: H` |
+| `source: aws_profile` (`profile` before 0.1.25) | `source: host, type: login, tool: aws` |
+| `source: file` | `source: host, type: file` |
+| `source: vault, label: L` | `source: minter, credential: L` |
+| `source: assume_role` | `source: aws_role` |
 
 ### User sources
 
@@ -169,7 +207,7 @@ whole credential. Other value forms in a setting (`secret:NAME`, `${VAR}`,
 | Host controller restart | adopted bottles' credentials are obtained again | |
 | Teardown | each credential is retired. A Gitea deploy key is deleted. | `credential.retired` |
 
-The trust prompt lists every credential not from `source: secret` as
+The trust prompt lists every credential but a host secret (`type: secret`) as
 `cred <label> from <where>`. The audit events carry label, kind, source and
 principal, never a value.
 
@@ -197,7 +235,7 @@ lifetime.
 | `RENEW_BEFORE_FRACTION` | 0.20 |
 
 A credential without an expiry is never renewed. So a running bottle keeps
-`secret`, `file` and deploy-key values from launch. A `vault` credential
+secrets, files and deploy keys from launch. A minter credential
 stands for 15 minutes (`VAULT_RECHECK`), so the renewer reads the vault again
 about every 5. A rotated value reaches running bottles that way.
 
@@ -223,7 +261,7 @@ The adoption record keeps each credential's label, source, kind, settings,
 egress slots, repo names and `agent_can_read`, never a value. Only
 credentials that need a live value are kept:
 
-- those not from `source: secret` that fill an egress slot
+- those not a host secret that fill an egress slot
 - every `ssh-key` that backs a git-gate repo
 - every readable credential, whose values the orchestrator holds in memory
   only. Obtaining them again gives them to it again, and later renewals push them too.
@@ -235,7 +273,8 @@ credentials that need a live value are kept:
 ```yaml
 credentials:
   registry:
-    source: file
+    source: host
+    type: file
     kind: token
     path: ~/.config/registry-token
     agent_can_read: true
@@ -286,7 +325,7 @@ credentials, never their values.
 
 The principal names who the credential acts as, such as `host_login:codex`,
 `aws_profile:dev`, `file:<path>`, `gitea_deploy_key:<repo>` or `minter:<label>`.
-`source: secret` credentials aren't obtained, so they aren't listed.
+Host secrets (`type: secret`) aren't obtained, so they aren't listed.
 
 ## Admin host
 
@@ -352,8 +391,8 @@ credentials:
 # a host bottle on the admin host
 credentials:
   fly:
-    source: vault
-    label: fly-token
+    source: minter
+    credential: fly-token
 egress:
   routes:
     - host: api.machines.dev
@@ -365,14 +404,14 @@ edits it yet.
 
 | Policy field | Means |
 |---|---|
-| label (the key) | kebab-case. A bottle's `source: vault` names it in `label:`. |
+| label (the key) | kebab-case. A bottle's `source: minter` names it in `credential:`. |
 | `source` | `vault:<label>` reads the vault. `secret:<NAME>` reads the host secrets file. |
 | `allow_hosts` | the hosts it may go to, by iroh node id (the console's host page shows it). `"*"` is any. A single string is one. |
 | `settings` | kept and reported |
 | `agent_can_read` | whether a bottle may set `agent_can_read` on it. A launch asking to read one the policy doesn't allow fails. |
 | `why` | a note for people |
 
-A `vault` credential is obtained on this host by reading the policy, checking
+A minter credential is obtained on this host by reading the policy, checking
 `allow_hosts` against this host's node id, then reading the source. The
 bottle is on this host, so this host is the one asking. A host without a node
 id (no `remote` extra) matches only `"*"`. The result is a `token` with no
@@ -394,7 +433,7 @@ reported policy from a host that no longer is one.
 ## Limits
 
 - **The vault is local.** Only bottles on the admin host can use
-  `source: vault`, so `allow_hosts` only ever sees the admin host's own node
+  `source: minter`, so `allow_hosts` only ever sees the admin host's own node
   id. No host can ask another host's minter yet.
 - **Readable credentials are in the orchestrator's memory only.** An
   orchestrator restart loses them until the next renewal, or a host

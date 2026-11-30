@@ -71,7 +71,7 @@ The one long form that loads names its key as a credential:
 
 ```yaml
 credentials:
-  deploy-key: {source: file, private_key_path: ~/.ssh/app_deploy}
+  deploy-key: {source: host, type: file, kind: ssh-key, private_key_path: ~/.ssh/app_deploy}
 git_gate:
   repos:
     app:

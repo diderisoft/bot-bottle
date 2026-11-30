@@ -209,6 +209,6 @@ To remove a secret, delete its line from the file. No command removes one, and t
 
 ## The admin host vault
 
-An admin host also keeps an encrypted vault (`bot-bottle vault`). Only bottles on that host can use it, through a `source: vault` credential. See [credentials.md](credentials.md#admin-host).
+An admin host also keeps an encrypted vault (`bot-bottle vault`). Only bottles on that host can use it, through a `source: minter` credential. See [credentials.md](credentials.md#admin-host).
 
 The secrets file is still the store for everything else. Syncing secrets between hosts isn't available.

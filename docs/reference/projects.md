@@ -22,7 +22,7 @@ A project bottle always needs trust.
   to another host without you seeing it first.
 - It also lists each [`credentials:`](credentials.md) entry the bottle obtains,
   other than a plain `secret`, with where it starts from.
-- A project bottle can't use a host-only credential source, such as `vault`,
+- A project bottle can't use a host-only credential, such as a login or `source: minter`,
   and can't set `agent_can_read`.
 - Trust also records this host's connection to each forge the bottle's repos
   are on ([below](#what-forge-trust-records)).

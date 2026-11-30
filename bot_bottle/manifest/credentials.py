@@ -24,33 +24,110 @@ from ..credentials import (
 )
 from .util import ManifestError, as_json_object, as_value_dict
 
-# Source names whose `kind` is implied (they obtain exactly one kind).
+# Where a credential comes from (ADR 0025): the agent's own host, or the
+# account's minter. A host credential has a `type`; a login, its `tool`.
+ORIGIN_HOST = "host"
+ORIGIN_MINTER = "minter"
+HOST_TYPES = ("secret", "login", "file")
+# A login's tool, and the provider that reads it.
+LOGIN_TOOLS: dict[str, str] = {"claude": "host_login", "codex": "host_login",
+                               "aws": "aws_profile"}
+
+# Provider ids whose `kind` is implied (they obtain exactly one kind).
 _IMPLIED_KINDS: dict[str, str] = {
     "host_login": KIND_TOKEN,
     "aws_role": "aws",
     "aws_profile": "aws",
     "file": "ssh-key",
     "gitea_deploy_key": "ssh-key",
-    "vault": KIND_TOKEN,
+    "minter": KIND_TOKEN,
     # `secret` can obtain any kind, so its kind is never implied.
 }
 
-# Settings accepted for each built-in source (others fail at load).
-# Sources renamed since they shipped (0.1.23): the old name still loads, with
-# a warning, and `bot-bottle bottles migrate` rewrites it (manifest/migrate.py).
-OLD_SOURCES: dict[str, str] = {"profile": "aws_profile", "assume_role": "aws_role"}
+# Sources by their names before `source: host|minter` (0.1.26), and earlier
+# renames: each still loads, with a warning, and `bot-bottle bottles migrate`
+# rewrites it (manifest/upgrade.py).
+OLD_SOURCES = frozenset({"secret", "host_login", "file", "aws_profile", "profile",
+                         "vault", "assume_role"})
+# Provider ids by an old name a re-adoption record may still hold.
+OLD_PROVIDER_IDS: dict[str, str] = {"vault": "minter", "profile": "aws_profile",
+                                    "assume_role": "aws_role"}
 _WARNED_OLD: set[tuple[str, str]] = set()
 
 
-def _warn_old_source(bottle: str, label: str, old: str, new: str) -> None:
-    """Once per bottle and credential: say the source's new name."""
+def _warn_old_source(bottle: str, label: str, old: str, new: Mapping[str, object]) -> None:
+    """Once per bottle and credential: say the source's new form."""
     if (bottle, label) in _WARNED_OLD:
         return
     _WARNED_OLD.add((bottle, label))
     from ..lib.log import warn  # pylint: disable=import-outside-toplevel
-    warn(f"bottle '{bottle}' credentials.{label}: source '{old}' is now '{new}'; "
+    said = ", ".join(f"{k}: {new[k]}" for k in ("source", "type", "tool") if k in new)
+    warn(f"bottle '{bottle}' credentials.{label}: source '{old}' is now '{said}'; "
          f"`bot-bottle bottles migrate {bottle}` rewrites it")
 
+
+def current_form(entry: Mapping[str, object]) -> dict[str, object]:
+    """A credential entry written with an old source name, in the current form
+    (`source: host` with its `type`, or `source: minter`); any other as it is."""
+    d = dict(entry)
+    old = d.get("source")
+    if old not in OLD_SOURCES:
+        return d
+    rest = {k: v for k, v in d.items() if k != "source"}
+    if old in ("secret", "file"):
+        return {"source": ORIGIN_HOST, "type": old, **rest}
+    if old == "host_login":
+        if rest.get("harness") not in ("claude", "codex"):
+            return d  # no login tool to name: the provider says what's wrong
+        tool = rest.pop("harness")
+        return {"source": ORIGIN_HOST, "type": "login", "tool": tool, **rest}
+    if old in ("aws_profile", "profile"):
+        return {"source": ORIGIN_HOST, "type": "login", "tool": "aws", **rest}
+    if old == "vault":
+        credential = rest.pop("label", "")
+        return {"source": ORIGIN_MINTER, "credential": credential, **rest}
+    return {"source": "aws_role", **rest}  # assume_role
+
+
+def _provider_form(ctx: str, d: Mapping[str, object]) -> tuple[str, str, dict[str, object]]:
+    """`d` (the current form) as (provider id, origin, its other keys, settings
+    as the provider takes them). ManifestError for a `type` or `tool` it
+    doesn't name."""
+    source = d.get("source")
+    rest = {k: v for k, v in d.items() if k not in ("source", "type", "tool")}
+    if source == ORIGIN_MINTER:
+        if "credential" in rest and (not isinstance(rest["credential"], str)
+                                     or not rest["credential"]):
+            raise ManifestError(f"{ctx}: 'credential' must name a minter credential")
+        if "credential" not in rest:
+            raise ManifestError(f"{ctx}: source minter needs 'credential: LABEL', "
+                                f"a credential in the minter's policy")
+        return "minter", ORIGIN_MINTER, rest
+    if source != ORIGIN_HOST:
+        return str(source), ORIGIN_HOST, {k: v for k, v in d.items() if k != "source"}
+    typ = d.get("type")
+    if typ not in HOST_TYPES:
+        raise ManifestError(f"{ctx}: source host needs 'type': one of {', '.join(HOST_TYPES)}")
+    if typ != "login":
+        if "tool" in d:
+            raise ManifestError(f"{ctx}: 'tool' is for type login")
+        return str(typ), ORIGIN_HOST, rest
+    tool = d.get("tool")
+    if tool not in LOGIN_TOOLS:
+        raise ManifestError(f"{ctx}: type login needs 'tool': one of "
+                            f"{', '.join(LOGIN_TOOLS)}")
+    if "kind" in rest:
+        raise ManifestError(f"{ctx}: a login's kind follows from its tool; drop 'kind'")
+    if tool == "aws":
+        return "aws_profile", ORIGIN_HOST, {"profile": "default", **rest}
+    if "profile" in rest:
+        raise ManifestError(f"{ctx}: 'profile' is for tool aws")
+    return "host_login", ORIGIN_HOST, {"harness": tool, **rest}
+
+
+# The built-in providers' ids (anything else in the registry is a user source).
+_BUILT_IN = frozenset({"secret", "host_login", "aws_profile", "file", "minter",
+                       "aws_role", "gitea_deploy_key"})
 
 _SOURCE_SETTINGS: dict[str, frozenset[str]] = {
     "secret": frozenset({"kind", "secret", "access_key_id", "secret_access_key",
@@ -61,9 +138,9 @@ _SOURCE_SETTINGS: dict[str, frozenset[str]] = {
     "aws_profile": frozenset({"profile"}),
     "aws_role": frozenset({"role_arn", "base", "session_name",
                               "duration_seconds", "external_id", "region"}),
-    # `vault`: label (the minter policy label). The host asking is this one,
-    # never a setting. No kind: always token.
-    "vault": frozenset({"label"}),
+    # `minter`: credential (a label in the minter's policy). The host asking is
+    # this one, never a setting. No kind: always token.
+    "minter": frozenset({"credential"}),
 }
 
 
@@ -79,6 +156,8 @@ class ManifestCredential:
     """One entry under `credentials:`."""
 
     label: str
+    # The provider that obtains it: `secret`, `host_login`, `aws_profile`,
+    # `file`, `minter`, `aws_role`, `gitea_deploy_key` or a user source.
     source: str
     # Resolved kind; never empty after `from_dict`.
     kind: str
@@ -88,6 +167,8 @@ class ManifestCredential:
     # Chunk 1: always False (the field is validated and rejected in project
     # bottles, but accepted in host bottles for forward-compatibility).
     agent_can_read: bool = False
+    # Where it comes from (ADR 0025): ORIGIN_HOST or ORIGIN_MINTER.
+    origin: str = ORIGIN_HOST
 
     @classmethod
     def from_dict(
@@ -106,23 +187,25 @@ class ManifestCredential:
         # --- source ---
         source_raw = d.get("source")
         if not isinstance(source_raw, str) or not source_raw:
-            raise ManifestError(f"{ctx}: 'source' is required")
-        source = OLD_SOURCES.get(source_raw, source_raw)
-        if source != source_raw:
-            _warn_old_source(bottle, label, source_raw, source)
+            raise ManifestError(f"{ctx}: 'source' is required: host or minter")
+        if source_raw in OLD_SOURCES:
+            d = current_form(d)
+            _warn_old_source(bottle, label, source_raw, d)
+        source, origin, d = _provider_form(ctx, d)
 
         provider = reg.get(source)
         if provider is None:
-            known = ", ".join(sorted(reg.known_sources()))
+            known = ", ".join(sorted(set(reg.known_sources()) - _BUILT_IN))
             raise ManifestError(
-                f"{ctx}: unknown source {source!r}; "
-                f"built-in sources are {known}"
+                f"{ctx}: unknown source {source!r}; it's host (with a type: "
+                f"{', '.join(HOST_TYPES)}) or minter"
+                + (f"; user sources here are {known}" if known else "")
             )
 
         # --- project_definable ---
         if project_bottle and not provider.project_definable:
             raise ManifestError(
-                f"{ctx}: source {source!r} may not be used in a project bottle"
+                f"{ctx}: {_said(source)} may not be used in a project bottle"
             )
 
         # --- kind ---
@@ -138,7 +221,7 @@ class ManifestCredential:
             else:
                 kinds_str = ", ".join(provider.kinds)
                 raise ManifestError(
-                    f"{ctx}: 'kind' is required for source {source!r}; "
+                    f"{ctx}: 'kind' is required for {_said(source)}; "
                     f"one of {kinds_str}"
                 )
         else:
@@ -152,7 +235,7 @@ class ManifestCredential:
                 )
             if kind not in provider.kinds:
                 raise ManifestError(
-                    f"{ctx}: source {source!r} cannot make kind {kind!r}; "
+                    f"{ctx}: {_said(source)} cannot make kind {kind!r}; "
                     f"it makes {', '.join(provider.kinds)}"
                 )
 
@@ -167,17 +250,17 @@ class ManifestCredential:
 
         # --- settings (source-specific) ---
         allowed = _SOURCE_SETTINGS.get(source)
-        settings_keys = frozenset(d) - {"source", "kind", "agent_can_read"}
+        settings_keys = frozenset(d) - {"kind", "agent_can_read"}
         if allowed is not None:
             unknown = settings_keys - allowed
             if unknown:
                 raise ManifestError(
-                    f"{ctx}: unknown setting(s) {sorted(unknown)} for source {source!r}"
+                    f"{ctx}: unknown setting(s) {sorted(unknown)} for {_said(source)}"
                 )
 
         settings: dict[str, object] = {
             k: v for k, v in d.items()
-            if k not in ("source", "kind", "agent_can_read")
+            if k not in ("kind", "agent_can_read")
         }
 
         # Source-specific required settings.
@@ -200,8 +283,15 @@ class ManifestCredential:
 
         return cls(
             label=label, source=source, kind=kind,
-            settings=settings, agent_can_read=acr_raw,
+            settings=settings, agent_can_read=acr_raw, origin=origin,
         )
+
+
+def _said(provider_id: str) -> str:
+    """A provider id as the manifest writes it, for messages."""
+    return {"secret": "type secret", "file": "type file", "host_login": "a Claude or Codex login",
+            "aws_profile": "an AWS login", "minter": "source minter"}.get(
+                provider_id, f"source {provider_id!r}")
 
 
 def parse_credentials_block(

@@ -180,6 +180,7 @@ class CredentialRenewer:
                 continue  # kept as another's base, not obtained
             out.append({
                 "label": ce.label,
+                "source": "minter" if ce.provider.source == "minter" else "host",
                 "kind": ce.cred.kind,
                 "principal": ce.cred.principal,
                 "expires_at": ce.cred.expires_at.isoformat() if ce.cred.expires_at else None,

@@ -193,7 +193,7 @@ real key stays in the gateway (PRD 0096).
 
 ```yaml
 credentials:
-  aws-dev: {source: aws_profile, profile: dev}   # kind aws
+  aws-dev: {source: host, type: login, tool: aws, profile: dev}   # AWS keys
 egress:
   routes:
     - host: s3.us-east-1.amazonaws.com
