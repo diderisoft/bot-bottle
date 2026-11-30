@@ -35,10 +35,13 @@ The admin host's vault and minter (PRD 0135, design repo) are that source.
 
 **A credential is Host or Minted.**
 
-| Kind | Comes from | Sources |
+| Kind | Comes from | In a bottle |
 |---|---|---|
-| Host | the agent's own host | `secret`, `host_login`, `aws_profile`, `file` |
-| Minted | the account's minter, on the admin host, per bottle | stored values (API keys, static tokens), AWS role keys, Gitea deploy keys, forge connections |
+| Host | the agent's own host: its secrets file, its logins (Claude, Codex, the AWS CLI), files on it | `source: host` with `type: secret`, `login` or `file` |
+| Minted | the account's minter, on the admin host, per bottle: stored values (API keys, static tokens), AWS role keys, Gitea deploy keys, forge connections | `source: minter` with `credential:`, a label in the minter's policy |
+
+`source:` names only where a credential comes from. A host login's `tool:`
+(`claude`, `codex`, `aws`) says which login it is.
 
 Nothing else supplies a value: env entries typed at launch (`"?message"`) and
 values from the launching shell (`secret:${VAR}`) go.
