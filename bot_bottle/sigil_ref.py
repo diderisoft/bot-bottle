@@ -1,14 +1,16 @@
 """Where a manifest value comes from: an env entry's value, a route's
 `auth.value`, a credential setting, an agent's `login`.
 
-  "?" / "?<message>"      PROMPT: asked at launch, every launch, input shown
   "${VAR}"                HOST_ENV: VAR from the launching process's env
   "secret:NAME"           STORED: NAME from the host secrets store; secret
-  "secret:?<message>"     PROMPT, secret: asked at launch, input hidden
-  "secret:${VAR}"         HOST_ENV, secret
   "@label"                CRED_REF: the minted value of credential `label`
   "@@"                    literal "@" (escape)
   anything else           LITERAL
+
+Values supplied at launch went in 0.1.26 (ADR 0025): `?` / `?<message>` /
+`secret:?<message>` (typed) and `secret:${VAR}` (the launching shell's) still
+parse, as PROMPT and a secret HOST_ENV, so `problem` can say what replaces
+them.
 
 A secret is push-scanned, masked in transcripts and listed as a secret in the
 trust prompt. Every non-literal value, secret or not, is kept out of argv,
@@ -152,10 +154,17 @@ def problem(raw: str) -> str:
                 f"(a-z, 0-9, hyphen, starting with a letter), "
                 f"or use '@@' for a literal '@'")
     ref = parse(raw)
+    if ref.kind == PROMPT:
+        return (f"{raw!r}: a value typed at launch ('?') was removed in 0.1.26 (ADR 0025): "
+                "put NAME=<value> in ~/.bot-bottle/secrets and write secret:NAME, or name "
+                "a credential (@label)")
+    if ref.kind == HOST_ENV and ref.secret:
+        return (f"{raw!r}: a secret from the launching shell was removed in 0.1.26 (ADR "
+                f"0025): put {ref.name}=<value> in ~/.bot-bottle/secrets and write "
+                f"secret:{ref.name}")
     if ref.kind == STORED and not is_name(ref.name):
         return (f"{raw!r} names no valid secret: write secret:NAME (NAME made of "
-                "letters, digits and _, not starting with a digit), secret:? or "
-                "secret:${VAR}")
+                "letters, digits and _, not starting with a digit)")
     if ref.kind in (STORED, HOST_ENV):
         return reserved_problem(ref.name)
     return ""

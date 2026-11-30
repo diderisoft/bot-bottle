@@ -20,7 +20,7 @@ from ..control.hostctl import runner
 from ..control.hostctl.client import HostControlClient
 from ..control.hostctl.sessions import tmux
 from ..env import (
-    HOST_ENV, PROMPT, STORED, ask_env, env_entry_host_var, env_entry_kind, env_entry_stored_name,
+    HOST_ENV, STORED, ask_env, env_entry_host_var, env_entry_kind, env_entry_stored_name,
 )
 from ..git_gate.host_key import preflight_host_keys
 from ..lib import log
@@ -59,14 +59,11 @@ def _launch_names(manifest: Manifest) -> list[str]:
 
 def needed_secrets(manifest: Manifest) -> dict[str, str]:
     """Every secret name `manifest` resolves at launch, mapped to its env entry
-    when it can be asked for (a `?` entry, or a `secret:NAME`'s NAME), else
-    ""."""
+    when it can be asked for (a `secret:NAME`'s NAME), else ""."""
     names: dict[str, str] = {}
     for name, raw in manifest.bottle.env.items():
         kind = env_entry_kind(raw)
-        if kind == PROMPT and name:
-            names[name] = raw
-        elif kind == HOST_ENV:
+        if kind == HOST_ENV:
             names.setdefault(env_entry_host_var(raw), "")
         elif kind == STORED:
             names.setdefault(env_entry_stored_name(raw), raw)
@@ -76,23 +73,19 @@ def needed_secrets(manifest: Manifest) -> dict[str, str]:
 
 
 def _env_names(manifest: Manifest) -> list[str]:
-    """The names a launch may read from the CLI's environment: a `?` entry's
-    own (with no one to ask), a `${VAR}`'s VAR and `_launch_names`. Not a
-    `secret:NAME`'s, which only the store has."""
+    """The names a launch may read from the CLI's environment: a `${VAR}`'s
+    VAR and `_launch_names`. Not a `secret:NAME`'s, which only the store has."""
     names: list[str] = []
-    for name, raw in manifest.bottle.env.items():
-        kind = env_entry_kind(raw)
-        if kind == PROMPT and name:
-            names.append(name)
-        elif kind == HOST_ENV:
+    for raw in manifest.bottle.env.values():
+        if env_entry_kind(raw) == HOST_ENV:
             names.append(env_entry_host_var(raw))
     return list(dict.fromkeys(names + _launch_names(manifest)))
 
 
 def resolve_secrets(manifest: Manifest, source: SecretSource) -> dict[str, str]:
     """The values `source`'s environment has for `manifest`'s secrets: what a
-    `${VAR}`, a route's token or a `?` with no one to ask may read there. The
-    host controller reads the secrets store itself."""
+    `${VAR}` or a route's token may read there. The host controller reads the
+    secrets store itself."""
     env, _, _ = tiers(source)
     values: dict[str, str] = {}
     for name in _env_names(manifest):
@@ -116,8 +109,8 @@ def confirm_host_keys(manifest: Manifest) -> dict[str, str]:
 def prepare_request(request: LaunchRequest, index: ManifestIndex, *,
                     interactive: bool) -> LaunchRequest:
     """`request` with its secrets and, when `interactive`, the confirmed host
-    keys and the values the person typed (`env.ask_env`: every `?`, and a
-    `secret:NAME` the store lacks)."""
+    keys and the values the person typed (`env.ask_env`: a `secret:NAME` the
+    store lacks)."""
     manifest = load_trusting(index, request.agent, request.bottles, interactive=interactive)
     host_keys = confirm_host_keys(manifest) if interactive else {}
     source = secrets_from_env()

@@ -165,7 +165,7 @@ one that goes out.
 | Policy field | Manifest field |
 |---|---|
 | `auth_scheme` | `auth.type`: `bearer` is `Bearer`, `token` is `token` |
-| `token_env` | `auth.value` (`secret:NAME` or `secret:${VAR}`) |
+| `token_env` | `auth.value` (`secret:NAME`) |
 | `auth_header`, optional | `auth.name`, with `type: header` |
 
 An `aws-sigv4` route injects no header. It re-signs the request, below.

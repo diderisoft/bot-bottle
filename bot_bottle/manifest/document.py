@@ -6,7 +6,7 @@ A repo granted on one of the chain's forges is written as its grant
 (`<forge>/<owner>/<repo>[:write]`), others in long form; the forges are
 described (never their tokens, which are the host's, ADR 0019).
 Secrets appear by name only, as in any bottle file: env values as written
-(`?`, `${VAR}`, `secret:NAME`), a route's auth as `type` and `value: secret:NAME`.
+(`${VAR}`, `secret:NAME`, `@label`), a route's auth as `type` and `value: secret:NAME`.
 """
 
 from __future__ import annotations
@@ -58,12 +58,10 @@ def dlp_document(outbound: tuple[str, ...] | None, inbound: tuple[str, ...] | No
     return out or None
 
 
-def auth_document(scheme: str, header: str, secret: str,
-                  from_env: bool = False) -> dict[str, object]:
+def auth_document(scheme: str, header: str, secret: str) -> dict[str, object]:
     """A route's auth as a bottle file writes it: `{type: bearer|token,
-    value: secret:NAME}`, or `{type: header, name: X, value: secret:NAME}`;
-    `secret:${VAR}` when `from_env`."""
-    value = f"secret:${{{secret}}}" if from_env else stored(secret)
+    value: secret:NAME}`, or `{type: header, name: X, value: secret:NAME}`."""
+    value = stored(secret)
     if scheme:
         return {"type": scheme.lower(), "value": value}
     return {"type": "header", "name": header, "value": value}
@@ -81,8 +79,7 @@ def route_document(route: ManifestEgressRoute) -> dict[str, object]:
     elif route.Matches:
         out["allow"] = [_match(m) for m in route.Matches]
     if route.AuthScheme or route.AuthHeader:
-        out["auth"] = auth_document(route.AuthScheme, route.AuthHeader, route.TokenRef,
-                                    route.TokenFromEnv)
+        out["auth"] = auth_document(route.AuthScheme, route.AuthHeader, route.TokenRef)
     if route.GitFetch:
         out["git"] = {"fetch": True}
     if route.PreserveAuth:

@@ -898,7 +898,7 @@ name, commit message, identity, path and added line the push introduces.
 The bottle's own secrets are:
 
 - its secret env values of 8 or more characters: an `env:` entry written
-  `secret:NAME`, `secret:?<prompt>` or `secret:${VAR}`
+  `secret:NAME`
 - its egress tokens
 - its canary
 

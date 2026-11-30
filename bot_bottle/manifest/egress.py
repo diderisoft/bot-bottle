@@ -84,13 +84,11 @@ class ManifestEgressRoute:
     AuthScheme: str = ""
     AuthHeader: str = ""
     # The secret whose value is sent: `auth.value: secret:NAME` gives NAME
-    # (from the store); `secret:${VAR}` gives VAR, with TokenFromEnv (from the
-    # launching environment); `@label` gives the credential label (CredLabel),
+    # (from the store); `@label` gives the credential label (CredLabel),
     # resolved to a TokenRef at launch by the host controller.
     TokenRef: str = ""
-    TokenFromEnv: bool = False
     # Set when auth.value is `@label`; the host controller resolves it to a
-    # TokenRef at launch. Mutually exclusive with TokenRef and TokenFromEnv.
+    # TokenRef at launch. Mutually exclusive with TokenRef.
     CredLabel: str = ""
     Role: tuple[str, ...] = ()
     GitFetch: bool = False
@@ -142,9 +140,8 @@ class ManifestEgressRoute:
             matches = (ManifestMatchEntry(Methods=route_methods),)
 
         auth_scheme = auth_header = token_ref = cred_label = ""
-        token_from_env = False
         if "auth" in d:
-            auth_scheme, auth_header, token_ref, token_from_env, cred_label = _parse_auth(
+            auth_scheme, auth_header, token_ref, cred_label = _parse_auth(
                 label, bottle_name, host, d.get("auth"))
 
         git_fetch = False
@@ -173,7 +170,6 @@ class ManifestEgressRoute:
             AuthScheme=auth_scheme,
             AuthHeader=auth_header,
             TokenRef=token_ref,
-            TokenFromEnv=token_from_env,
             CredLabel=cred_label,
             GitFetch=git_fetch,
             OutboundDetectors=outbound,
@@ -324,8 +320,8 @@ OLD_AUTH_KEYS = ("scheme", "header", "token_ref")
 
 
 def _parse_auth(label: str, bottle: str, host: str,
-                raw: object) -> tuple[str, str, str, bool, str]:
-    """A route's `auth` as (scheme, header, secret name, from env, cred label).
+                raw: object) -> tuple[str, str, str, str]:
+    """A route's `auth` as (scheme, header, secret name, cred label).
 
       { type: bearer, value: secret:NAME }            Authorization: Bearer <v>
       { type: token,  value: secret:NAME }            Authorization: token <v>
@@ -366,9 +362,9 @@ def _parse_auth(label: str, bottle: str, host: str,
                 f"reference (@label), not a secret or literal"
             )
         cred_label = parse_cred_label(keys)
-        # Return (scheme="aws-sigv4", header="", token_ref="", from_env=False,
-        #         cred_label=cred_label). The host controller resolves cred_label.
-        return ("aws-sigv4", "", "", False, cred_label)
+        # (scheme, header, token_ref, cred_label): the host controller
+        # resolves cred_label.
+        return ("aws-sigv4", "", "", cred_label)
 
     for k in auth:
         if k not in ("type", "name", "value"):
@@ -378,43 +374,39 @@ def _parse_auth(label: str, bottle: str, host: str,
     if kind != "header":
         if name is not None:
             raise ManifestError(f"{label} auth.name is only for type: header")
-        token_ref, from_env, cred_label = _auth_token(label, auth)
-        return (AUTH_TYPES[kind], "", token_ref, from_env, cred_label)
+        token_ref, cred_label = _auth_token(label, auth)
+        return (AUTH_TYPES[kind], "", token_ref, cred_label)
     if not isinstance(name, str) or not name:
         raise ManifestError(f"{label} auth.name (the header) is required with type: header")
     if not _HEADER_NAME.match(name):
         raise ManifestError(f"{label} auth.name {name!r} is not a valid HTTP header name")
     if name.lower() in RESERVED_AUTH_HEADERS:
         raise ManifestError(f"{label} auth.name {name!r} is reserved")
-    token_ref, from_env, cred_label = _auth_token(label, auth)
-    return ("", name.lower(), token_ref, from_env, cred_label)
+    token_ref, cred_label = _auth_token(label, auth)
+    return ("", name.lower(), token_ref, cred_label)
 
 
-def _auth_token(label: str, auth: dict[str, object]) -> tuple[str, bool, str]:
-    """An auth block's secret as (token_ref, from_env, cred_label):
-    - `secret:NAME`   → (NAME, False, "")  — from the store
-    - `secret:${VAR}` → (VAR,  True,  "")  — from the launching env
-    - `@label`        → ("",   False, label) — credential resolved at launch
-    Not accepted: `secret:?`, `?`, plain `${VAR}`, bare literals."""
+def _auth_token(label: str, auth: dict[str, object]) -> tuple[str, str]:
+    """An auth block's secret as (token_ref, cred_label):
+    - `secret:NAME`   → (NAME, "")  — from the store
+    - `@label`        → ("", label) — credential resolved at launch
+    Not accepted: `?`, `${VAR}` (secret or not), bare literals."""
     value = auth.get("value")
     if not isinstance(value, str) or not value:
         raise ManifestError(
             f"{label} auth.value is required when 'auth' is set "
             f"(value: secret:NAME, or @label for a credential)")
     if is_cred_ref(value):
-        return "", False, parse_cred_label(value)
+        return "", parse_cred_label(value)
     ref = secret_ref.parse(value)
-    if ref.secret and ref.kind == secret_ref.HOST_ENV:
-        return ref.name, True, ""
-    if ref.kind != secret_ref.STORED:
-        why = (" (a route's secret is resolved where no one may be there to type it, so "
-               "secret:? isn't taken here)" if ref.secret else "")
-        raise ManifestError(f"{label} auth.value takes secret:NAME, secret:${{VAR}}, or "
-                            f"@label (credential) (was {_shown(value)}){why}")
-    problem = secret_ref.problem(value)
+    # A secret's problem, or what replaces a removed form (`?`).
+    problem = secret_ref.problem(value) if ref.secret or ref.kind == secret_ref.PROMPT else ""
     if problem:
         raise ManifestError(f"{label} auth.value {problem}")
-    return ref.name, False, ""
+    if ref.kind != secret_ref.STORED:
+        raise ManifestError(f"{label} auth.value takes secret:NAME or @label (credential) "
+                            f"(was {_shown(value)})")
+    return ref.name, ""
 
 
 def _shown(value: str) -> str:

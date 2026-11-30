@@ -6,12 +6,10 @@ Secrets live on the host. Bottles refer to them by name. The gateway adds most o
 
 | Secret | Stored in | Held at runtime by | The agent sees |
 |---|---|---|---|
-| `secret:NAME` env entry | secrets file, or typed at launch | the agent's env, and the orchestrator for scanning | the real value |
-| `secret:?<message>` env entry | typed at launch | the agent's env, and the orchestrator for scanning | the real value |
-| `secret:${VAR}` env entry | your shell | the agent's env, and the orchestrator for scanning | the real value |
-| `?<message>` or `${VAR}` env entry | typed at launch, or your shell | the agent's env | the value (it's an input, not a secret) |
+| `secret:NAME` env entry | secrets file | the agent's env, and the orchestrator for scanning | the real value |
+| `${VAR}` env entry | your shell | the agent's env | the value (it's an input, not a secret) |
 | Literal env entry | the bottle file | the agent's env | the value (it isn't secret) |
-| Route token (`auth.value`) | secrets file (`secret:NAME`) or your shell (`secret:${VAR}`) | the gateway | nothing |
+| Route token (`auth.value`) | secrets file (`secret:NAME`) | the gateway | nothing |
 | Claude or Codex login (`login: host`) | the harness's own login on the host | the gateway | a placeholder |
 | Model key (`login: {oauth_token}`, `login: {api_key}`) | secrets file | the gateway | a placeholder |
 | Gitea token, or GitHub with `--transport deploy-key` | secrets file | the host, which mints a deploy key per repo for git-gate | nothing |
@@ -21,7 +19,7 @@ Secrets live on the host. Bottles refer to them by name. The gateway adds most o
 
 - The secrets file is plain text, readable only by your user.
 - Bottles and agents name secrets. They never hold a value.
-- A value typed at a `?` or `secret:?` prompt is never written to the secrets file. A missing `secret:NAME` is saved only if you agree.
+- A missing `secret:NAME` is asked for at a terminal launch, and saved only if you agree.
 - A credential is a secret given a label in a bottle's `credentials:` block. The host obtains, renews and retires it, and its value can come from outside the secrets file. See [credentials.md](credentials.md).
 
 ## Where secrets are stored
@@ -49,7 +47,7 @@ Names starting with `BB_HOST_` are bot-bottle's own. Only bot-bottle reads them,
 | `BB_HOST_CONSOLE_ACCESS_TOKEN`, `BB_HOST_CONSOLE_REFRESH_TOKEN` | the console's tokens for this host |
 | `BB_HOST_FORGE_<HOST>__<USER>_TOKEN` | a forge user's token (see [Forges](#forges)) |
 
-- A bottle naming one fails to load. That covers `secret:NAME`, `secret:${VAR}`, `${VAR}`, a route's `auth.value`, a `login` and an env entry's own name.
+- A bottle naming one fails to load. That covers `secret:NAME`, `${VAR}`, a route's `auth.value`, a `login` and an env entry's own name.
 - A launch refuses one too, however the bottle was built.
 - Other names, such as `BOT_BOTTLE_CLAUDE_OAUTH_TOKEN`, are a bottle's to use.
 
@@ -66,7 +64,7 @@ The file stays on the host. The orchestrator gets only `~/.bot-bottle/db/`, whic
 
 ### Your shell
 
-`${VAR}` and `secret:${VAR}` read your shell's environment. A `${VAR}` found only in the secrets file is used, with a warning. `secret:NAME` reads only the secrets file. A launch from the console, or a child bottle, has no shell and reads only the file.
+`${VAR}` reads your shell's environment, as an input, not a secret. A `${VAR}` found only in the secrets file is used, with a warning. `secret:NAME` reads only the secrets file. A launch from the console, or a child bottle, has no shell and reads only the file.
 
 ### Harness logins
 
@@ -84,9 +82,6 @@ The file stays on the host. The orchestrator gets only `~/.bot-bottle/db/`, whic
 ```yaml
 env:
   OPENAI_API_KEY: secret:OPENAI_API_KEY
-  DB_PASSWORD: "secret:?Paste the staging DB password"
-  NPM_TOKEN: "secret:${MY_NPM_TOKEN}"
-  BRANCH: "?Which branch?"
   AWS_REGION: "${AWS_REGION}"
   NODE_ENV: development
 ```
@@ -94,17 +89,17 @@ env:
 | Form | Value comes from | Secret? | When it's missing |
 |---|---|---|---|
 | `secret:NAME` | `NAME` in the secrets file | yes | a terminal launch asks once (hidden), then offers to save it. Any other launch fails, naming the file and `NAME=<value>`. |
-| `secret:?<message>` | asked at every launch, input hidden | yes | with nobody to ask, a saved value of the entry's name (secrets file, then environment) is used, with a warning |
-| `secret:${VAR}` | `VAR` in your shell | yes | the launch fails, naming both variables |
-| `?<message>` | asked at every launch, input shown | no | as `secret:?` |
-| `${VAR}` | `VAR` in your shell | no | as `secret:${VAR}` |
+| `${VAR}` | `VAR` in your shell | no | the launch fails, naming the variable |
+| `@label` | a credential ([credentials.md](credentials.md)) | yes | the launch fails |
 | anything else | the bottle file, as written | no | not applicable |
 
 `NAME` is letters, digits and `_`, not starting with a digit. A literal can't start with `secret:`. `${VAR}` must be the whole value. `prefix-${VAR}` is a literal.
 
-"Secret" means the value is push-scanned (8 or more characters), masked in transcripts and the console, and listed as `secret` in the trust prompt. A `?` or `${VAR}` entry is listed as `input`. One whose name looks secret (ends in `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `PAT` or `CREDENTIAL(S)`) warns that it "isn't marked secret".
+"Secret" means the value is push-scanned (8 or more characters), masked in transcripts and the console, and listed as `secret` in the trust prompt. A `${VAR}` entry is listed as `input`. One whose name looks secret (ends in `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `PAT` or `CREDENTIAL(S)`) warns that it "isn't marked secret".
 
-An interactive launch asks for every `?` and `secret:?` entry, even when a saved value exists, and says that `secret:NAME` would use it.
+### Values supplied at launch
+
+Values typed at launch (`?`, `?<message>`, `secret:?<message>`) and secrets from the launching shell (`secret:${VAR}`) were removed in 0.1.26 (ADR 0025). A bottle that uses one doesn't load. The error says what replaces it: put `NAME=<value>` in the secrets file and write `secret:NAME`, or name a [credential](credentials.md).
 
 ### Route tokens
 
@@ -117,7 +112,7 @@ egress:
 
 The gateway sends `Authorization: Bearer <value>` to that host. `type: token` sends `Authorization: token <value>`. `type: header` with a `name` puts the value, raw, in that header instead.
 
-`value` is `secret:NAME`, `secret:${VAR}` or a credential's `@label` ([credentials.md](credentials.md#label-references)). A plain `?`, `${VAR}` or `secret:?` is refused here. A missing or empty value fails the launch, naming the secret. A `passthrough` route can't carry a token. The route fields are in [manifest.md](manifest.md#egress-routes).
+`value` is `secret:NAME` or a credential's `@label` ([credentials.md](credentials.md#label-references)). A `${VAR}` is refused here. A missing or empty value fails the launch, naming the secret. A `passthrough` route can't carry a token. The route fields are in [manifest.md](manifest.md#egress-routes).
 
 ### Forges
 
@@ -174,11 +169,11 @@ Env values never go on a host command line, where other host users could read th
 | [Credential stripping](gateway.md#agent-credentials) | a key the agent adds itself is removed on inspected routes | `passthrough` routes |
 | [Outbound DLP](gateway.md#outbound-dlp) `known_secrets` | injected tokens in any request on an inspected route, including encoded and split forms | env values, which may go to their own host |
 | Canary | any request carrying it on an inspected route is a 403, recorded for `bot-bottle resolve-canary` | `passthrough` routes |
-| [git-gate push scan](git-gate.md#push) | injected tokens, the canary and secret env values of 8 or more characters, anywhere in a push | `?` and `${VAR}` inputs, and shorter secret values |
+| [git-gate push scan](git-gate.md#push) | injected tokens, the canary and secret env values of 8 or more characters, anywhere in a push | `${VAR}` inputs, and shorter secret values |
 | gitleaks on pushes | anything with a known token shape | shapeless values |
-| [Trust prompt](projects.md) | each route `auth.value`, forge token, `secret:` entry (listed as `secret`), `?` and `${VAR}` entry (listed as `input`), and provider login or key | |
+| [Trust prompt](projects.md) | each route `auth.value`, forge token, `secret:` entry (listed as `secret`), `${VAR}` entry (listed as `input`), and provider login or key | |
 | Bottle file guard | a saved version or a console edit holding a secrets-file value is refused | values shorter than 8 characters |
-| Console | sees names only. Transcripts mask secret values and token shapes. | `?` and `${VAR}` inputs. Typed and shell secrets after the host controller restarts and re-adopts a running bottle. |
+| Console | sees names only. Transcripts mask secret values and token shapes. | `${VAR}` inputs. A secret typed at launch after the host controller restarts and re-adopts a running bottle. |
 
 Launch summaries, prompts and errors name variables, never values (`env.py`, `secret_source.py`).
 
@@ -186,7 +181,7 @@ Launch summaries, prompts and errors name variables, never values (`env.py`, `se
 
 - The agent can send its own env values, secret or not, to any allowlisted host. Egress doesn't block them.
 - A `passthrough` route is an unscanned tunnel. Anything the agent holds can go there.
-- `?` and `${VAR}` inputs aren't scanned anywhere. Mark anything sensitive `secret:`.
+- `${VAR}` inputs aren't scanned anywhere. Mark anything sensitive `secret:`.
 - The secrets file is plain text. File permissions are its only protection, so anyone with your user account can read it.
 - The console can set a secret but not read one. A compromised console could still point a route at a host of its choosing and send a secret there. See [What pairing lets the console do](host-controller.md#what-pairing-lets-the-console-do).
 - A compromised gateway or orchestrator holds every running bottle's tokens. See the [threat model](../security/threat-model.md#what-we-explicitly-do-not-defend-against).

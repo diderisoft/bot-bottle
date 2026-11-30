@@ -172,12 +172,12 @@ class ChunkSigned(unittest.TestCase):
 
 
 class ManifestAuth(unittest.TestCase):
-    def parse(self, auth: dict[str, object]) -> tuple[str, str, str, bool, str]:
+    def parse(self, auth: dict[str, object]) -> tuple[str, str, str, str]:
         return _parse_auth("bottle 'b' egress route sts.amazonaws.com", "b",
                            "sts.amazonaws.com", auth)
 
     def test_a_credential_reference(self) -> None:
-        self.assertEqual(("aws-sigv4", "", "", False, "aws-prod"),
+        self.assertEqual(("aws-sigv4", "", "", "aws-prod"),
                          self.parse({"type": "aws-sigv4", "keys": "@aws-prod"}))
 
     def test_only_type_and_keys(self) -> None:

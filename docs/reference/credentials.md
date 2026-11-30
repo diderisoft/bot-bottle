@@ -238,8 +238,9 @@ These fail at load:
 A credential's settings may use `@label` in any order. Minting follows the
 dependencies. A `token` reference becomes the token's value. A multi-field
 reference stays `@label`, for a source such as `aws_role` that reads the
-whole credential. Other value forms in a setting (`secret:NAME`, `${VAR}`,
-`?`) pass the load check but are delivered as written.
+whole credential. Other value forms in a setting (`secret:NAME`, `${VAR}`)
+pass the load check but are delivered as written. `?` and `secret:${VAR}`
+are refused, as everywhere ([secrets.md](secrets.md#values-supplied-at-launch)).
 
 ## Lifecycle
 

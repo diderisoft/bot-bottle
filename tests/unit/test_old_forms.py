@@ -97,7 +97,7 @@ class TestBottleForms(unittest.TestCase):
 class TestNewForms(unittest.TestCase):
     def test_a_bottle_in_the_current_shape(self) -> None:
         bottle = resolve_bottles({"dev": {
-            "env": {"REGION": "?Which region", "GH": "secret:${GITHUB_PAT}"},
+            "env": {"REGION": "${AWS_REGION}", "GH": "secret:GITHUB_PAT"},
             "git_gate": {"user": {"name": "bot"}},
             "egress": {"log": "blocked", "routes": [
                 {"host": "api.example.com", "methods": ["GET", "POST"],

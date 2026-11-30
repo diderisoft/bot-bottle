@@ -290,7 +290,7 @@ class ManifestCredential:
             _check_file_settings(ctx, kind, settings)
         else:
             # For non-secret sources, validate every string value as a valid
-            # sigil expression (secret:NAME, ${VAR}, ?message, @label, literal).
+            # sigil expression (secret:NAME, ${VAR}, @label, literal).
             # source:secret is exempt — its values are always bare secret names.
             settings = dict(as_value_dict(settings, ctx))
             if source == "aws_role":
