@@ -213,9 +213,9 @@ def _build_prompt(
         json.dumps(secret_names, indent=2),
         "",
         *(["This host is the admin host. Its minter policy's credentials, for "
-           "`source: vault` (`settings: {label: ...}`) in a host bottle:",
+           "`source: minter` (`settings: {credential: ...}`) in a host bottle:",
            json.dumps(vault_labels, indent=2), ""] if vault_labels is not None else
-          ["This host isn't the admin host: don't propose `source: vault`.", ""]),
+          ["This host isn't the admin host: don't propose `source: minter`.", ""]),
         "Respond with a single JSON object as described in your system prompt. Give it a "
         "\"summary\" key too: the gist for the person deciding, at most two short "
         "sentences and 120 characters, no markdown, shaped \"Builds on <bottles>. Adds "

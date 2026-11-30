@@ -704,19 +704,19 @@ def _this_host() -> str:
 VAULT_RECHECK = timedelta(minutes=15)
 
 
-class _VaultProvider(CredentialProvider):
-    """Issues a token stored in the admin host's encrypted vault via the minter.
+class _MinterProvider(CredentialProvider):
+    """`source: minter`: a credential the account's minter issues, named by its
+    label in the minter's policy (`credential:`; `label:` before 0.1.26).
 
-    On the admin host (which holds the age key pair), `issue_credential` is
-    called directly. On an agent host, the credential request must be relayed
-    to the admin host's minter service; a helpful error is raised until the
-    minter RPC link is wired up.
+    On the admin host, `issue_credential` is called directly. On an agent host,
+    the request must go to the admin host's minter; until that link exists, it
+    says this host isn't the admin host.
 
-    Not `project_definable`: vault credentials are host-operator secrets that
-    never reach a project bottle directly.
+    Not `project_definable` yet: the policy's `project_bottles` decides that
+    once requests reach the minter.
     """
 
-    source = "vault"
+    source = "minter"
     kinds = (KIND_TOKEN,)
     project_definable = False
 
@@ -724,13 +724,13 @@ class _VaultProvider(CredentialProvider):
                settings: Mapping[str, object], secrets: SecretSource,
                *, obtained: Mapping[str, LiveCredential] | None = None,
                ) -> LiveCredential:
-        vault_label = str(settings.get("label", label))
+        vault_label = str(settings.get("credential") or settings.get("label") or label)
         # pylint: disable=import-outside-toplevel
         from .admin_host import is_admin_host
         from .minter import MinterError, issue_credential
         if not is_admin_host():
             raise ValueError(
-                f"credential {label!r}: source 'vault' requires the minter service on "
+                f"credential {label!r}: source minter requires the minter service on "
                 f"the admin host; this host is not the admin host")
         try:
             # The bottle is on this host, so this host is who asks: its node
@@ -760,7 +760,7 @@ _BUILTIN_PROVIDERS: tuple[CredentialProvider, ...] = (
     _GiteaDeployKeyProvider(),
     _AssumeRoleProvider(),
     _ProfileProvider(),
-    _VaultProvider(),
+    _MinterProvider(),
 )
 
 
@@ -829,6 +829,6 @@ __all__ = [
     "CredentialProvider", "CredentialRegistry",
     "Grant", "KIND_AWS", "KIND_SSH_KEY", "KIND_TOKEN", "KIND_FIELDS",
     "KNOWN_KINDS", "LiveCredential", "MintedCredential", "default_registry",
-    "_AssumeRoleProvider", "_FileProvider", "_ProfileProvider", "_VaultProvider",
+    "_AssumeRoleProvider", "_FileProvider", "_ProfileProvider", "_MinterProvider",
     "_sts_assume_role",
 ]

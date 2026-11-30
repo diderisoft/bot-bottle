@@ -11,7 +11,7 @@ from typing import Any
 from tests.unit._tmp_case import TmpCase
 
 # ---------------------------------------------------------------------------
-# _VaultProvider in credentials.py
+# _MinterProvider in credentials.py
 # ---------------------------------------------------------------------------
 
 
@@ -19,40 +19,40 @@ class TestVaultProvider(TmpCase):
     def test_registered_in_registry(self) -> None:
         from bot_bottle.credentials import default_registry
         reg = default_registry()
-        p = reg.get("vault")
+        p = reg.get("minter")
         assert p is not None
-        assert p.source == "vault"
+        assert p.source == "minter"
 
     def test_kinds_is_token(self) -> None:
-        from bot_bottle.credentials import _VaultProvider, KIND_TOKEN
-        assert _VaultProvider.kinds == (KIND_TOKEN,)
+        from bot_bottle.credentials import _MinterProvider, KIND_TOKEN
+        assert _MinterProvider.kinds == (KIND_TOKEN,)
 
     def test_not_project_definable(self) -> None:
-        from bot_bottle.credentials import _VaultProvider
-        assert _VaultProvider.project_definable is False
+        from bot_bottle.credentials import _MinterProvider
+        assert _MinterProvider.project_definable is False
 
     def test_describe_returns_grant(self) -> None:
-        from bot_bottle.credentials import _VaultProvider
-        p = _VaultProvider()
+        from bot_bottle.credentials import _MinterProvider
+        p = _MinterProvider()
         g = p.describe({"label": "fly-token"})
         assert "vault" in g.starts_from.lower() or "minter" in g.authority.lower()
         assert "fly-token" in g.starts_from
 
     def test_describe_no_label(self) -> None:
-        from bot_bottle.credentials import _VaultProvider
-        g = _VaultProvider().describe({})
+        from bot_bottle.credentials import _MinterProvider
+        g = _MinterProvider().describe({})
         assert g is not None
 
     def test_mint_raises_on_non_admin_host(self) -> None:
-        from bot_bottle.credentials import _VaultProvider
+        from bot_bottle.credentials import _MinterProvider
         from bot_bottle.secret_source import MappingSecrets
         self.patch("bot_bottle.admin_host.is_admin_host", return_value=False)
-        p = _VaultProvider()
+        p = _MinterProvider()
         with self.assertRaisesRegex(ValueError, "admin host"):
             p.obtain("fly-token", "bottle-id", {"label": "fly-token"}, MappingSecrets({}))
 
     def test_mint_calls_issue_credential_on_admin_host(self) -> None:
-        from bot_bottle.credentials import _VaultProvider, LiveCredential, KIND_TOKEN
+        from bot_bottle.credentials import _MinterProvider, LiveCredential, KIND_TOKEN
         from bot_bottle.secret_source import MappingSecrets
         self.patch("bot_bottle.admin_host.is_admin_host", return_value=True)
         fake_cred = LiveCredential(
@@ -60,13 +60,13 @@ class TestVaultProvider(TmpCase):
             principal="minter:fly-token")
         self.patch("bot_bottle.minter.issue_credential",
                             return_value=fake_cred)
-        p = _VaultProvider()
+        p = _MinterProvider()
         result = p.obtain("fly-token", "bottle-id", {"label": "fly-token"},
                           MappingSecrets({}))
         assert result.values["token"] == "tok123"
 
     def test_mint_uses_label_setting(self) -> None:
-        from bot_bottle.credentials import _VaultProvider, LiveCredential, KIND_TOKEN
+        from bot_bottle.credentials import _MinterProvider, LiveCredential, KIND_TOKEN
         from bot_bottle.secret_source import MappingSecrets
         self.patch("bot_bottle.admin_host.is_admin_host", return_value=True)
         called_with: list[str] = []
@@ -74,12 +74,12 @@ class TestVaultProvider(TmpCase):
             called_with.append(label)
             return LiveCredential(KIND_TOKEN, {"token": "v"}, None, "minter:x")
         self.patch("bot_bottle.minter.issue_credential", fake_issue)
-        p = _VaultProvider()
+        p = _MinterProvider()
         p.obtain("cred-label", "bottle", {"label": "policy-label"}, MappingSecrets({}))
         assert called_with == ["policy-label"]
 
     def test_mint_falls_back_to_cred_label_when_no_label_setting(self) -> None:
-        from bot_bottle.credentials import _VaultProvider, LiveCredential, KIND_TOKEN
+        from bot_bottle.credentials import _MinterProvider, LiveCredential, KIND_TOKEN
         from bot_bottle.secret_source import MappingSecrets
         self.patch("bot_bottle.admin_host.is_admin_host", return_value=True)
         called_with: list[str] = []
@@ -87,18 +87,18 @@ class TestVaultProvider(TmpCase):
             called_with.append(label)
             return LiveCredential(KIND_TOKEN, {"token": "v"}, None, "minter:x")
         self.patch("bot_bottle.minter.issue_credential", fake_issue)
-        p = _VaultProvider()
+        p = _MinterProvider()
         p.obtain("my-cred", "bottle", {}, MappingSecrets({}))
         assert called_with == ["my-cred"]
 
     def test_minter_error_becomes_value_error(self) -> None:
-        from bot_bottle.credentials import _VaultProvider
+        from bot_bottle.credentials import _MinterProvider
         from bot_bottle.secret_source import MappingSecrets
         from bot_bottle.minter import MinterError
         self.patch("bot_bottle.admin_host.is_admin_host", return_value=True)
         self.patch("bot_bottle.minter.issue_credential",
                             side_effect=MinterError("oops"))
-        p = _VaultProvider()
+        p = _MinterProvider()
         with self.assertRaisesRegex(ValueError, "oops"):
             p.obtain("tok", "bot", {}, MappingSecrets({}))
 
@@ -112,20 +112,20 @@ class TestManifestVaultSource(TmpCase):
     def test_vault_in_implied_kinds(self) -> None:
         from bot_bottle.manifest.credentials import _IMPLIED_KINDS
         from bot_bottle.credentials import KIND_TOKEN
-        assert _IMPLIED_KINDS.get("vault") == KIND_TOKEN
+        assert _IMPLIED_KINDS.get("minter") == KIND_TOKEN
 
     def test_vault_in_source_settings(self) -> None:
         from bot_bottle.manifest.credentials import _SOURCE_SETTINGS
-        assert "vault" in _SOURCE_SETTINGS
-        allowed = _SOURCE_SETTINGS["vault"]
-        assert "label" in allowed
+        assert "minter" in _SOURCE_SETTINGS
+        allowed = _SOURCE_SETTINGS["minter"]
+        assert "credential" in allowed
         # The host asking is this one, never a name the manifest gives.
         assert "host" not in allowed
 
     def test_a_vault_credential_is_read_again_before_long(self) -> None:
         # So a rotated value reaches running bottles: the renewer renews it.
         from datetime import datetime, timezone
-        from bot_bottle.credentials import (VAULT_RECHECK, _VaultProvider,  # pyright: ignore[reportPrivateUsage]
+        from bot_bottle.credentials import (VAULT_RECHECK, _MinterProvider,  # pyright: ignore[reportPrivateUsage]
                                             LiveCredential, KIND_TOKEN)
         from bot_bottle.secret_source import MappingSecrets
         self.patch("bot_bottle.admin_host.is_admin_host", return_value=True)
@@ -133,12 +133,12 @@ class TestManifestVaultSource(TmpCase):
         self.patch("bot_bottle.minter.issue_credential", return_value=LiveCredential(
             KIND_TOKEN, {"token": "v"}, None, "minter:tok"))
         before = datetime.now(timezone.utc)
-        cred = _VaultProvider().obtain("tok", "b", {"label": "tok"}, MappingSecrets({}))
+        cred = _MinterProvider().obtain("tok", "b", {"label": "tok"}, MappingSecrets({}))
         assert cred.expires_at is not None
         assert before + VAULT_RECHECK <= cred.expires_at <= datetime.now(timezone.utc) + VAULT_RECHECK
 
     def test_mint_asks_as_this_hosts_node_id(self) -> None:
-        from bot_bottle.credentials import _VaultProvider, LiveCredential, KIND_TOKEN
+        from bot_bottle.credentials import _MinterProvider, LiveCredential, KIND_TOKEN
         from bot_bottle.secret_source import MappingSecrets
         self.patch("bot_bottle.admin_host.is_admin_host", return_value=True)
         self.patch("bot_bottle.control.hostctl.pairing.node_id", return_value="node-abc")
@@ -147,7 +147,7 @@ class TestManifestVaultSource(TmpCase):
             asked.append(host)
             return LiveCredential(KIND_TOKEN, {"token": "v"}, None, "minter:x")
         self.patch("bot_bottle.minter.issue_credential", fake_issue)
-        _VaultProvider().obtain("tok", "bottle-id", {"label": "tok"}, MappingSecrets({}))
+        _MinterProvider().obtain("tok", "bottle-id", {"label": "tok"}, MappingSecrets({}))
         assert asked == ["node-abc"]
 
     def test_a_host_without_a_node_id_asks_as_no_one(self) -> None:
@@ -159,7 +159,7 @@ class TestManifestVaultSource(TmpCase):
 
     def test_vault_known_to_registry(self) -> None:
         from bot_bottle.credentials import default_registry
-        assert default_registry().get("vault") is not None
+        assert default_registry().get("minter") is not None
 
 
 # ---------------------------------------------------------------------------

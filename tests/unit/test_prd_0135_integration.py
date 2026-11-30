@@ -114,15 +114,15 @@ class TestEndToEndVaultToProvider(TmpCase):
 class TestVaultProviderIntegration(TmpCase):
     def test_vault_provider_in_registry(self) -> None:
         from bot_bottle.credentials import default_registry
-        assert default_registry().get("vault") is not None
+        assert default_registry().get("minter") is not None
 
     def test_vault_provider_mint_on_admin_host(self) -> None:
-        from bot_bottle.credentials import _VaultProvider, LiveCredential, KIND_TOKEN
+        from bot_bottle.credentials import _MinterProvider, LiveCredential, KIND_TOKEN
         from bot_bottle.secret_source import MappingSecrets
         self.patch("bot_bottle.admin_host.is_admin_host", return_value=True)
         fake = LiveCredential(KIND_TOKEN, {"token": "tok"}, None, "minter:fly")
         self.patch("bot_bottle.minter.issue_credential", return_value=fake)
-        result = _VaultProvider().obtain("fly", "b", {"label": "fly-token"}, MappingSecrets({}))
+        result = _MinterProvider().obtain("fly", "b", {"label": "fly-token"}, MappingSecrets({}))
         assert result.values["token"] == "tok"
 
 

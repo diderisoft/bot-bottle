@@ -41,6 +41,7 @@ def upgrade_bottle(fm: Mapping[str, Any]) -> tuple[Doc, list[str], list[LineEdit
     changes: list[str] = []
     edits: list[LineEdit] = []
     _egress(doc, changes)
+    _credentials(doc, changes)
     if "git-gate" in doc:
         # The old repos' own conversion (`migrate.rewrite`) writes under the
         # old key; the rename keeps the rest of the block as written.
@@ -48,6 +49,26 @@ def upgrade_bottle(fm: Mapping[str, Any]) -> tuple[Doc, list[str], list[LineEdit
         changes.append("git-gate is git_gate")
         edits.append(rename_top_key("git-gate", "git_gate"))
     return doc, changes, edits
+
+
+# --- Credentials -------------------------------------------------------------
+
+def _credentials(doc: Doc, changes: list[str]) -> None:
+    """Each credential whose source has an old name, in the current form
+    (`source: host` with its `type`, or `source: minter`)."""
+    # pylint: disable-next=import-outside-toplevel
+    from .credentials import OLD_SOURCES, current_form
+    creds = doc.get("credentials")
+    if not isinstance(creds, dict):
+        return
+    for label, entry in list(creds.items()):
+        if isinstance(entry, dict) and entry.get("source") in OLD_SOURCES:
+            new = current_form(entry)
+            if new == entry:
+                continue
+            creds[label] = new
+            said = ", ".join(f"{k}: {new[k]}" for k in ("source", "type", "tool") if k in new)
+            changes.append(f"credential {label}: source {entry['source']} is {said}")
 
 
 # --- Egress ------------------------------------------------------------------

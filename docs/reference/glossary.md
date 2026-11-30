@@ -100,11 +100,12 @@ and git-gate repos use it as an `@label` Reference
 
 ## Credential Source
 
-How a Credential is made, set by its `source:`: `secret`, `host_login`,
-`file`, `gitea_deploy_key`, `aws_profile`, `aws_role` or `vault`.
+Where a Credential comes from, set by its `source:`: `host` (with a `type`:
+`secret`, `login` or `file`) or `minter`. `aws_role` and `gitea_deploy_key`
+are named directly until they move to the minter.
 A file under `~/.bot-bottle/contrib/` can add one. Some are host only, since
 they spend something personal to the host
-([credentials.md](credentials.md#sources)).
+([credentials.md](credentials.md#host-credentials)).
 
 ## Environment
 
@@ -149,7 +150,7 @@ or git-gate uses the real value. `@@` starts a literal `@`
 ## Minter
 
 The service on the Admin Host that issues Vault and secrets-file values to
-`source: vault` credentials, under the policy in `~/.bot-bottle/minter.yml`
+`source: minter` credentials, under the policy in `~/.bot-bottle/minter.yml`
 ([credentials.md](credentials.md#the-minter)).
 
 ## Orchestrator

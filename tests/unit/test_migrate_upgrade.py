@@ -44,9 +44,9 @@ class _Host(unittest.TestCase):
 
 
 class TestCredentialSources(_Host):
-    """`profile` and `assume_role` were renamed `aws_profile` and `aws_role`
-    after they shipped: the old names load, with a warning, and migrate
-    rewrites them in place."""
+    """A source by an old name (`profile`, `assume_role`, `secret`, `vault`, …)
+    loads, with a warning naming the current form, and migrate writes the
+    `credentials:` block in it, leaving the body as it is."""
 
     TEXT = ("---\ncredentials:\n  aws-dev:\n    source: profile   # the dev profile\n"
             "    profile: dev\n  role: {source: assume_role, role_arn: \"arn:aws:iam::1:role/r\","
@@ -61,14 +61,29 @@ class TestCredentialSources(_Host):
         self.assertEqual(("aws_profile", "aws_role"),
                          (b.credentials["aws-dev"].source, b.credentials["role"].source))
         said = " ".join(c.args[0] for c in warn.call_args_list)
-        self.assertIn("source 'profile' is now 'aws_profile'", said)
+        self.assertIn("source 'profile' is now 'source: host, type: login, tool: aws'", said)
         self.assertIn("bottles migrate aws", said)
 
     def test_migrate_renames_them_keeping_the_rest(self) -> None:
         after = self.migrate(self.TEXT, name="aws")
-        self.assertIn("    source: aws_profile   # the dev profile\n", after)
-        self.assertIn("{source: aws_role, role_arn:", after)
+        self.assertIn("  aws-dev:\n    source: host\n    type: login\n    tool: aws\n"
+                      "    profile: dev\n", after)
+        self.assertIn("    source: aws_role\n", after)
         self.assertIn("Uses source: profile in its prose.", after)  # the body is left alone
+
+    def test_every_old_source_is_written_in_the_current_form(self) -> None:
+        after = self.migrate("---\ncredentials:\n"
+                             "  a: {source: secret, secret: A}\n"
+                             "  b: {source: host_login, harness: codex}\n"
+                             "  c: {source: file, private_key_path: ~/.ssh/k}\n"
+                             "  d: {source: vault, label: fly}\n---\n", name="olds")
+        from bot_bottle.contract.yaml_subset import parse_frontmatter as pf
+        self.assertEqual({
+            "a": {"source": "host", "type": "secret", "secret": "A"},
+            "b": {"source": "host", "type": "login", "tool": "codex"},
+            "c": {"source": "host", "type": "file", "private_key_path": "~/.ssh/k"},
+            "d": {"source": "minter", "credential": "fly"},
+        }, pf(after)[0]["credentials"])
 
 
 class TestEnv(unittest.TestCase):

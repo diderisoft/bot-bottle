@@ -398,7 +398,9 @@ def recredential_block(
     readable: set[str] = set()
     for label in sorted_labels:
         entry = entries_by_label[label]
-        provider = reg.get(entry.source)
+        # pylint: disable-next=import-outside-toplevel
+        from ...manifest.credentials import OLD_PROVIDER_IDS
+        provider = reg.get(OLD_PROVIDER_IDS.get(entry.source, entry.source))
         if provider is None:
             log.warn(f"bottle {record.id}: credential {entry.label!r}: "
                      f"unknown source {entry.source!r}; skipping re-obtain")
