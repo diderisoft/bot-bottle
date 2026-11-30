@@ -29,6 +29,7 @@ from ...bottle_state import BottledAgentStore
 from ...forge_connections import ForgeStore
 from ...git_gate.state import GitGateStore
 from ...infra_state import InfraStateStore
+from ...minter_service import MinterLeaseStore
 from ...lib import log
 from ...lib.config_store import ConfigStore
 from ...lib.db_store import DbStore, connect, drop_unowned, quick_check
@@ -71,7 +72,8 @@ def stores(db_path: Path | None = None) -> list[DbStore]:
             AgentPrefsStore(path), TranscriptStore(path), SnapshotStore(path),
             IsolationPasses(path), InfraStateStore(path), RunManifestStore(path),
             WorkspaceDiskStore(path), GitGateStore(path), LibraryConflictStore(path),
-            LibraryHeldStore(path), CheckoutStore(path), ProjectLaunchStore(path)]
+            LibraryHeldStore(path), CheckoutStore(path), ProjectLaunchStore(path),
+            MinterLeaseStore(path)]
 
 
 def migrate(db_path: Path | None = None) -> list[str]:

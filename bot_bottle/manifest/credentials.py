@@ -280,6 +280,9 @@ class ManifestCredential:
         # launch and when a re-adopted bottle is re-obtained) receives it even
         # when the manifest left it implied.
         settings["kind"] = kind
+        if source == "minter":
+            # The minter's policy decides whether a project bottle may have it.
+            settings["project_bottle"] = project_bottle
 
         return cls(
             label=label, source=source, kind=kind,

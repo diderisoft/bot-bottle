@@ -23,8 +23,8 @@ import logging
 import subprocess
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import ClassVar
 
@@ -687,60 +687,74 @@ class _AssumeRoleProvider(CredentialProvider):
         )
 
 
-def _this_host() -> str:
-    """This host's iroh node id, which a minter's `allow_hosts` names; "" when
-    it has none (no remote extra), so only `*` lets it in."""
-    # pylint: disable=import-outside-toplevel
-    from .control.hostctl.pairing import RemoteError, node_id
-    try:
-        return node_id()
-    except (RemoteError, OSError):
-        return ""
-
-
-# How long a vault credential stands before it's read from the vault again.
-# The renewer renews 10 minutes before, so a rotated value reaches running
-# bottles within about 5 minutes.
-VAULT_RECHECK = timedelta(minutes=15)
-
-
 class _MinterProvider(CredentialProvider):
     """`source: minter`: a credential the account's minter issues, named by its
     label in the minter's policy (`credential:`; `label:` before 0.1.26).
 
-    On the admin host, `issue_credential` is called directly. On an agent host,
-    the request must go to the admin host's minter; until that link exists, it
-    says this host isn't the admin host.
+    Each issue is a lease (`minter_service`): the credential expires when the
+    lease does, renewing extends both, and retiring ends the lease. On the
+    admin host the minter is asked in-process. An agent host's request goes
+    to the admin host over iroh (ADR 0025); until that link is here, it says
+    this host isn't the admin host.
 
-    Not `project_definable` yet: the policy's `project_bottles` decides that
-    once requests reach the minter.
+    `project_definable`: the policy's `project_bottles` decides whether a
+    project bottle may have it, not the manifest.
     """
 
     source = "minter"
     kinds = (KIND_TOKEN,)
-    project_definable = False
+    project_definable = True
+
+    @staticmethod
+    def _ask(label: str, msg: dict[str, object]) -> dict[str, object]:
+        # pylint: disable=import-outside-toplevel
+        from .admin_host import is_admin_host
+        from .minter_service import local_service, this_host
+        if not is_admin_host():
+            raise ValueError(
+                f"credential {label!r}: source minter needs the account's minter, on "
+                f"its admin host; this host isn't it")
+        return local_service().handle(this_host(), msg)
+
+    @staticmethod
+    def _live(label: str, reply: dict[str, object]) -> LiveCredential:
+        from .contract import minter_link as link  # pylint: disable=import-outside-toplevel
+        if reply.get("type") != link.OBTAINED:
+            raise ValueError(f"credential {label!r}: minter: {reply.get('error') or reply}")
+        values = reply.get("values")
+        return LiveCredential(
+            str(reply.get("kind") or KIND_TOKEN),
+            {str(k): str(v) for k, v in values.items()} if isinstance(values, dict) else {},
+            datetime.fromisoformat(str(reply["expires_at"])),
+            str(reply.get("principal") or f"minter:{label}"),
+            retire_data={"lease": str(reply.get("lease", ""))},
+            readable=reply.get("readable") is True)
 
     def obtain(self, label: str, bottle_id: str,
                settings: Mapping[str, object], secrets: SecretSource,
                *, obtained: Mapping[str, LiveCredential] | None = None,
                ) -> LiveCredential:
-        vault_label = str(settings.get("credential") or settings.get("label") or label)
-        # pylint: disable=import-outside-toplevel
-        from .admin_host import is_admin_host
-        from .minter import MinterError, issue_credential
-        if not is_admin_host():
-            raise ValueError(
-                f"credential {label!r}: source minter requires the minter service on "
-                f"the admin host; this host is not the admin host")
-        try:
-            # The bottle is on this host, so this host is who asks: its node
-            # id, never a name the manifest gives.
-            issued = issue_credential(vault_label, _this_host())
-        except MinterError as exc:
-            raise ValueError(f"credential {label!r}: minter: {exc}") from exc
-        # Read again before long: a vault value has no expiry of its own, and
-        # a rotation must reach the bottles using it.
-        return replace(issued, expires_at=datetime.now(timezone.utc) + VAULT_RECHECK)
+        credential = str(settings.get("credential") or settings.get("label") or label)
+        return self._live(label, self._ask(label, {
+            "type": "obtain", "credential": credential, "bottle": bottle_id,
+            "project_bottle": settings.get("project_bottle") is True}))
+
+    def renew(self, label: str, bottle_id: str, current: LiveCredential,
+              settings: Mapping[str, object], secrets: SecretSource,
+              *, obtained: Mapping[str, LiveCredential] | None = None,
+              ) -> LiveCredential:
+        from .contract import minter_link as link  # pylint: disable=import-outside-toplevel
+        lease = current.retire_data.get("lease", "")
+        reply = self._ask(label, {"type": "renew", "lease": lease})
+        if reply.get("type") == link.MINTER_ERROR and reply.get("code") == link.UNKNOWN:
+            # The lease ran out (or the minter forgot it): obtain a new one.
+            return self.obtain(label, bottle_id, settings, secrets, obtained=obtained)
+        return self._live(label, reply)
+
+    def retire(self, label: str, bottle_id: str, current: LiveCredential) -> None:
+        lease = current.retire_data.get("lease", "")
+        if lease:
+            self._ask(label, {"type": "retire", "lease": lease})
 
     def describe(self, settings: Mapping[str, object]) -> Grant:
         vault_label = str(settings.get("label", ""))

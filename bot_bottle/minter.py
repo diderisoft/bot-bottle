@@ -69,6 +69,8 @@ class MinterPolicyEntry:
     allow_hosts: list[str] = field(default_factory=list)
     agent_can_read: bool = False
     why: str = ""
+    # Whether a project bottle (a repo's own) may be issued it. Default no.
+    project_bottles: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -76,6 +78,8 @@ class MinterPolicyEntry:
             "allow_hosts": list(self.allow_hosts),
             "agent_can_read": self.agent_can_read,
         }
+        if self.project_bottles:
+            out["project_bottles"] = True
         if self.settings:
             out["settings"] = dict(self.settings)
         if self.why:
@@ -171,6 +175,7 @@ def _parse_policy(raw: dict[str, Any]) -> MinterPolicy:
             allow_hosts=allow_hosts,
             agent_can_read=bool(entry_raw.get("agent_can_read", False)),
             why=str(entry_raw.get("why", "")),
+            project_bottles=entry_raw.get("project_bottles") is True,
         )
     return MinterPolicy(credentials=credentials)
 
@@ -286,12 +291,16 @@ def issue_credential(
     label: str,
     requesting_host: str,
     root: Path | None = None,
+    *,
+    project_bottle: bool = False,
 ) -> LiveCredential:
-    """Issue the credential named `label` to `requesting_host`.
+    """Issue the credential named `label` to `requesting_host`, for a project
+    bottle (a repo's own) when `project_bottle`.
 
     Raises:
       MinterError         — label not in policy, or source resolution fails
-      MinterNotAuthorized — host not in allow_hosts
+      MinterNotAuthorized — host not in allow_hosts, or a project bottle the
+                            entry doesn't allow
     """
     if root is None:
         from .paths import bot_bottle_root  # pylint: disable=import-outside-toplevel
@@ -307,6 +316,10 @@ def issue_credential(
     if not _host_allowed(entry, requesting_host):
         raise MinterNotAuthorized(
             f"host {requesting_host!r} is not authorised to receive credential {label!r}")
+    if project_bottle and not entry.project_bottles:
+        raise MinterNotAuthorized(
+            f"credential {label!r} isn't for project bottles "
+            f"(its policy entry hasn't project_bottles: true)")
 
     value = resolve_source(entry.source, entry.settings, root)
     return LiveCredential(
@@ -340,6 +353,7 @@ def policy_report(policy: MinterPolicy | None = None,
             "settings": dict(entry.settings),
             "allow_hosts": list(entry.allow_hosts),
             "agent_can_read": entry.agent_can_read,
+            "project_bottles": entry.project_bottles,
         })
     return out
 

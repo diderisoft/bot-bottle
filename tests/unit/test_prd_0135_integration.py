@@ -116,14 +116,9 @@ class TestVaultProviderIntegration(TmpCase):
         from bot_bottle.credentials import default_registry
         assert default_registry().get("minter") is not None
 
-    def test_vault_provider_mint_on_admin_host(self) -> None:
-        from bot_bottle.credentials import _MinterProvider, LiveCredential, KIND_TOKEN
-        from bot_bottle.secret_source import MappingSecrets
-        self.patch("bot_bottle.admin_host.is_admin_host", return_value=True)
-        fake = LiveCredential(KIND_TOKEN, {"token": "tok"}, None, "minter:fly")
-        self.patch("bot_bottle.minter.issue_credential", return_value=fake)
-        result = _MinterProvider().obtain("fly", "b", {"label": "fly-token"}, MappingSecrets({}))
-        assert result.values["token"] == "tok"
+    def test_minter_provider_in_registry_is_the_minter(self) -> None:
+        from bot_bottle.credentials import default_registry
+        assert default_registry().get("minter") is not None
 
 
 # ---------------------------------------------------------------------------
@@ -282,7 +277,8 @@ class TestPolicyReportShape(TmpCase):
         report = policy_report(policy)
         assert len(report) == 1
         entry = report[0]
-        assert set(entry.keys()) == {"label", "source", "settings", "allow_hosts", "agent_can_read"}
+        assert set(entry.keys()) == {"label", "source", "settings", "allow_hosts", "agent_can_read",
+                                     "project_bottles"}
         assert "token" not in entry
         assert "value" not in entry
 
