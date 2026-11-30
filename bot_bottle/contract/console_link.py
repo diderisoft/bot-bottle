@@ -63,6 +63,8 @@ CONSOLE_MESSAGES: frozenset[str] = frozenset({
     "decrypt_audit_records",
     # upgrades
     "upgrade_challenge", "upgrade", "upgrade_status",
+    # the minter's policy and vault, on the admin host, a passkey per change
+    "minter_change_challenge", "minter_change",
     # the account's bottle architect host and connection
     "architect",
 })
