@@ -193,7 +193,7 @@ real key stays in the gateway (PRD 0096).
 
 ```yaml
 credentials:
-  aws-dev: {source: profile, profile: dev}   # kind aws
+  aws-dev: {source: aws_profile, profile: dev}   # kind aws
 egress:
   routes:
     - host: s3.us-east-1.amazonaws.com
@@ -201,7 +201,7 @@ egress:
       auth: {type: aws-sigv4, keys: "@aws-dev"}
 ```
 
-The credential must be of kind `aws`. Its sources, including `assume_role`,
+The credential must be of kind `aws`. Its sources, including `aws_role`,
 are in [credentials.md](credentials.md).
 
 The agent signs every request itself, with a placeholder key:

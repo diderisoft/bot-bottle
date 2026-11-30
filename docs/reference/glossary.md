@@ -101,7 +101,7 @@ and git-gate repos use it as an `@label` Reference
 ## Credential Source
 
 How a Credential is made, set by its `source:`: `secret`, `host_login`,
-`file`, `gitea_deploy_key`, `profile`, `assume_role` or `vault`.
+`file`, `gitea_deploy_key`, `aws_profile`, `aws_role` or `vault`.
 A file under `~/.bot-bottle/contrib/` can add one. Some are host only, since
 they spend something personal to the host
 ([credentials.md](credentials.md#sources)).

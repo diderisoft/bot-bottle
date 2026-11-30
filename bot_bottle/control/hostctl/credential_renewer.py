@@ -1,7 +1,7 @@
 """Scheduled renewal for expiring credentials declared in `credentials:`.
 
 A bottle's `credentials:` block may declare credentials with sources that
-mint short-lived values (`host_login`, `assume_role`, …). The `CredentialRenewer`
+mint short-lived values (`host_login`, `aws_role`, …). The `CredentialRenewer`
 runs a background thread that checks every `RENEW_CHECK_SECONDS` and calls
 `CredentialProvider.renew()` on any credential whose expiry is within its
 renew-before window.
@@ -208,7 +208,7 @@ class CredentialRenewer:
 
     def _renew_one(self, entry: _BottleEntry, ce: _CredEntry) -> None:
         """Renew one credential and push changed values."""
-        # The bottle's other credentials, as at launch: an assume_role's base.
+        # The bottle's other credentials, as at launch: an aws_role's base.
         others = {label: other.cred for label, other in entry.creds.items()}
         with self._renewing:
             fresh = ce.provider.renew(ce.label, entry.bottle_id, ce.cred,

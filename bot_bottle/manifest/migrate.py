@@ -11,7 +11,9 @@ an old format, in one pass:
   top-level block that changes written afresh and the rest left as written;
 - a grant whose forge nothing in the bottle's chain declares gets the forge's
   declaration (`git_gate.forges`) from this host's connection, so the bottle
-  isn't partial (ADR 0021).
+  isn't partial (ADR 0021);
+- a credential source by its old name (`profile`, `assume_role`) gets its new
+  one (`aws_profile`, `aws_role`).
 
 Other old forms are refused at load, naming their new form, for a hand edit.
 
@@ -34,6 +36,7 @@ from ..contract.yaml_subset import YamlSubsetError, parse_frontmatter
 from .forges import MissingKeyError, NotConnectedError
 from .legacy_git_gate import Plan, connected_homes, explain, list_form, old_repos, plan
 from .loader import find_bottle, load_bottle_chain
+from .credentials import OLD_SOURCES
 from .upgrade import UpgradeError, rewrite_text, upgrade_bottle
 from .util import ManifestError, as_json_object
 from .versions import record, record_hand_edits
@@ -88,10 +91,10 @@ def prepare(name: str, dirs: Sequence[tuple[Path, bool]]) -> Migration:
     path, project = found
     text = _read(path)
     fm = _frontmatter(path, text)
+    after, renamed = rename_sources(text, fm)
     git = fm.get(_git_key(fm))
     repos = git.get("repos") if isinstance(git, dict) else None
     old = old_repos(repos) if isinstance(repos, dict) else []
-    after = text
     p: Plan | None = None
     servers: dict[str, dict[str, object]] = {}
     if isinstance(repos, dict) and old:
@@ -119,12 +122,34 @@ def prepare(name: str, dirs: Sequence[tuple[Path, bool]]) -> Migration:
             after = rewrite_text(after, doc, edits)
     except UpgradeError as e:
         raise MigrateError(f"bottle '{name}': {e}") from e
+    changes = renamed + changes
     if p is None and not changes:
         raise MigrateError(f"bottle '{name}' is already in the current format; "
                            f"nothing to migrate")
     return Migration(bottle=name, path=path, project=project, before=text, after=after,
                      plan=p, notes=tuple(_notes(p)) if p else (), changes=tuple(changes),
                      servers=tuple(p.servers()) if p else ())
+
+
+_SOURCE_LINE = re.compile(
+    r"""(\bsource:[ \t]*)(["']?)(""" + "|".join(map(re.escape, OLD_SOURCES)) + r""")\2(?=[ \t]*(?:[,}#]|$))""",
+    re.M)
+
+
+def rename_sources(text: str, fm: Mapping[str, object]) -> tuple[str, list[str]]:
+    """`text` with each credential source given by its old name renamed, and
+    a line for each. Only the frontmatter's `source:` keys change, and only
+    when the parsed block has a credential with that source."""
+    creds = fm.get("credentials")
+    olds = {str(v.get("source")) for v in creds.values()
+            if isinstance(v, dict) and v.get("source") in OLD_SOURCES} if isinstance(creds, dict) else set()
+    if not olds:
+        return text, []
+    head, sep, body = text.partition("\n---")  # the frontmatter ends at its closing fence
+    head = _SOURCE_LINE.sub(
+        lambda m: m.group(1) + m.group(2) + OLD_SOURCES[m.group(3)] + m.group(2), head)
+    return head + sep + body, [f"renames credential source '{o}' to '{OLD_SOURCES[o]}'"
+                                for o in sorted(olds)]
 
 
 def _declare_servers(doc: dict[str, object],

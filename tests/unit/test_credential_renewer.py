@@ -276,7 +276,7 @@ class TestCredentialRenewerRenewAll(unittest.TestCase):
                                 None, "secret:base")
         old = MintedCredential(KIND_AWS, {"access_key_id": "A1", "secret_access_key": "S1"},
                                NOW + timedelta(minutes=2), "fake")
-        prov = mock.Mock(source="assume_role")
+        prov = mock.Mock(source="aws_role")
         prov.renew.return_value = old
         base_prov = mock.Mock(source="secret")
         renewer.add("b1", "reg1", "evsec", [
@@ -297,7 +297,7 @@ class TestCredentialRenewerRenewAll(unittest.TestCase):
                                NOW + timedelta(minutes=2), "fake")
         fresh = MintedCredential(KIND_AWS, {"access_key_id": "A2", "secret_access_key": "S2"},
                                  None, "fake")
-        prov = mock.Mock(source="profile")
+        prov = mock.Mock(source="aws_profile")
         prov.renew.return_value = fresh
         slots = {"access_key_id": ("T0_AKID",), "secret_access_key": ("T0_SECRET",),
                  "session_token": ("T0_SESSION",)}

@@ -112,7 +112,7 @@ point at one with `"@label"`.
 
 ```yaml
 credentials:
-  aws-dev: {source: profile, profile: dev}
+  aws-dev: {source: aws_profile, profile: dev}
 egress:
   routes:
     - host: sts.amazonaws.com
@@ -341,7 +341,7 @@ edits included.
 |---|---|
 | `bot-bottle bottles history <name>` | lists them. Add a version to see what it changed |
 | `bot-bottle bottles revert <name> <version>` | restores one as a new version, taking effect at the next launch |
-| `bot-bottle bottles migrate <name>` | rewrites a bottle's old forms as a new version: `git-gate` as `git_gate`, long-form repos as forge grants (a static key's as an SSH server's), and the old route, auth and `log` forms ([git-gate.md](git-gate.md#migrating-from-the-old-format)) |
+| `bot-bottle bottles migrate <name>` | rewrites a bottle's old forms as a new version: `git-gate` as `git_gate`, long-form repos as forge grants (a static key's as an SSH server's), the old route, auth and `log` forms ([git-gate.md](git-gate.md#migrating-from-the-old-format)), and the credential sources `profile` and `assume_role` as `aws_profile` and `aws_role` |
 
 A repo's bottles are versioned by the repo itself. Where versions are kept is
 in [architecture.md](architecture.md#state).

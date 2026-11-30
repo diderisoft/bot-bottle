@@ -35,7 +35,7 @@ prose before or after it:
   "credential_edits": [
     {
       "label": "<kebab-label>",
-      "source": "<secret|prompt|host_login|file|profile|assume_role>",
+      "source": "<secret|host_login|file|gitea_deploy_key|aws_profile|aws_role|vault>",
       "settings": {"<source-key>": "<value>"},
       "agent_can_read": false,
       "bottle": "<./main|bottle-name>",
