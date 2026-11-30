@@ -64,64 +64,64 @@
   "bot-bottle-gateway": {
     "artifacts": {
       "ext4_linux-amd64": {
-        "digest": "sha256:71f78df3248528edd3a35140c60ec62e9c38c51961358e092b224333040d0a4f",
+        "digest": "sha256:6af464b05c952c346db0b06f4deed38c8d2c4bbd8b4ce99a31366f99a0e070e3",
         "platform": "linux-amd64",
         "type": "ext4",
-        "url": "ghcr.io/diderisoft/bot-bottle-gateway-rootfs:0.1.24-amd64"
+        "url": "ghcr.io/diderisoft/bot-bottle-gateway-rootfs:0.1.26-amd64"
       },
       "ext4_linux-arm64": {
-        "digest": "sha256:4937ce3341703eb8c2c882dcc52d6456bbceb5614c7a214ad57197a020dc442c",
+        "digest": "sha256:cb78eb59e2f83b2f54277fba18fbd496bc15e1851b590eff868c6f8d1d27932f",
         "platform": "linux-arm64",
         "type": "ext4",
-        "url": "ghcr.io/diderisoft/bot-bottle-gateway-rootfs:0.1.24-arm64"
+        "url": "ghcr.io/diderisoft/bot-bottle-gateway-rootfs:0.1.26-arm64"
       },
       "oci_linux-amd64": {
-        "digest": "sha256:fa7eec49096ca5e50f83b33036c7be4a20c73dd1db3a98c267913588fffbe842",
+        "digest": "sha256:b9103eca7dc1d5e6dab0df30e0e4a30fa786539648b3287d8e50dd6fabc6222f",
         "platform": "linux-amd64",
         "type": "oci",
-        "url": "ghcr.io/diderisoft/bot-bottle-gateway:0.1.24-amd64"
+        "url": "ghcr.io/diderisoft/bot-bottle-gateway:0.1.26-amd64"
       },
       "oci_linux-arm64": {
-        "digest": "sha256:ad2c1f378cc7902cf11a4dc1f8a1b92f97cb74533e60f7691cafbfef02b89e11",
+        "digest": "sha256:081854ec6b1e26e55fd07667d50e5cf4a8cb9f1922c7863ec71b92e65b3bae08",
         "platform": "linux-arm64",
         "type": "oci",
-        "url": "ghcr.io/diderisoft/bot-bottle-gateway:0.1.24-arm64"
+        "url": "ghcr.io/diderisoft/bot-bottle-gateway:0.1.26-arm64"
       }
     },
-    "inputs_hash": "7700a3e065eaa762",
+    "inputs_hash": "6325e386112d7d1a",
     "protocol": 1,
-    "version": "0.1.24"
+    "version": "0.1.26"
   },
   "bot-bottle-orchestrator": {
     "artifacts": {
       "ext4_linux-amd64": {
-        "digest": "sha256:8466036f26699bbf110a6b7bb1f0177d00819289453e96adddd6e9f089ef4579",
+        "digest": "sha256:09593c911efe925d047a203792011eac180939d1bdfb9e2d6802fb027942db9c",
         "platform": "linux-amd64",
         "type": "ext4",
-        "url": "ghcr.io/diderisoft/bot-bottle-orchestrator-rootfs:0.1.24-amd64"
+        "url": "ghcr.io/diderisoft/bot-bottle-orchestrator-rootfs:0.1.26-amd64"
       },
       "ext4_linux-arm64": {
-        "digest": "sha256:d01b5feba4f15a1f59be370c969d86b85e067903f19b03b9fdc293ac837f1470",
+        "digest": "sha256:716d22f9dfa0ed92c917432cc33ea3621f55ba5f356ae74aab5b1c15dae635f2",
         "platform": "linux-arm64",
         "type": "ext4",
-        "url": "ghcr.io/diderisoft/bot-bottle-orchestrator-rootfs:0.1.24-arm64"
+        "url": "ghcr.io/diderisoft/bot-bottle-orchestrator-rootfs:0.1.26-arm64"
       },
       "oci_linux-amd64": {
-        "digest": "sha256:afd83cf9dd6b1670f49abdd98475781c438770531e36b5be0a9c16d95d08124b",
+        "digest": "sha256:d492bbd99fd6aac2710519d19c525cbedc3cc929eb8bdfece08d6090df70bfc3",
         "platform": "linux-amd64",
         "type": "oci",
-        "url": "ghcr.io/diderisoft/bot-bottle-orchestrator:0.1.24-amd64"
+        "url": "ghcr.io/diderisoft/bot-bottle-orchestrator:0.1.26-amd64"
       },
       "oci_linux-arm64": {
-        "digest": "sha256:8b3ab90d51a6443172b9bbce601964ec18bd9de83850dfd156159c4dcd6e7a48",
+        "digest": "sha256:cbde60d9fc04dcf6e1b36e13026979eeb3da17c5cbe0f2de4d0874af7169faca",
         "platform": "linux-arm64",
         "type": "oci",
-        "url": "ghcr.io/diderisoft/bot-bottle-orchestrator:0.1.24-arm64"
+        "url": "ghcr.io/diderisoft/bot-bottle-orchestrator:0.1.26-arm64"
       }
     },
-    "inputs_hash": "96e36d294fe4c5f9",
+    "inputs_hash": "bddd0ebf24cafeec",
     "protocol": 1,
-    "version": "0.1.24"
+    "version": "0.1.26"
   },
   "bot-bottle-pi": {
     "artifacts": {
