@@ -1,6 +1,6 @@
 # ADR 0025: The minter issues the account's credentials; hosts keep only their own
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-30
 - **Deciders:** didericis
 

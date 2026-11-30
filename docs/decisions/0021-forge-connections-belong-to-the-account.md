@@ -4,7 +4,7 @@
 - **Date:** 2026-11-12
 - **Deciders:** didericis
 
-> **Amended 2026-11-30 (proposed).** [ADR 0025](0025-the-minter-issues-account-credentials.md)
+> **Amended 2026-11-30.** [ADR 0025](0025-the-minter-issues-account-credentials.md)
 > makes the admin host's minter the one carrier of every forge connection,
 > GitHub included.
 
