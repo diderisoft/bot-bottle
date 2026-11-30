@@ -468,6 +468,9 @@ the admin host with `bot-bottle minter`, or by hand:
 | `bot-bottle minter list` | the credentials and hosts, never a value |
 | `bot-bottle minter remove <label>` | drops it; its leases end at the next sweep |
 
+The console's Minter page makes the same changes, and stores vault values,
+a passkey per change ([host-controller.md](host-controller.md#changing-the-minter-from-the-console)).
+
 On one machine, the admin host is also where the bottles run: `bot-bottle vault
 init`, `bot-bottle vault add <label>`, `bot-bottle minter add <label> --source
 vault:<label>`, and a bottle names it `source: minter`. No host needs naming.

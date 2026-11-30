@@ -1083,7 +1083,7 @@ The console ignores a push type it doesn't know.
 | `attention`, `activity`, `approval` -> `approval_answered`, `forge_connect_answer`, `add_repo_answer`, `create_repo_answer`, `launch_bottle_answer` | [Answering a card](#answering-a-card) |
 | `canary_fired`, `resolve_canary` | [Canaries](#canaries) |
 | `refresh_credentials` -> `credentials_refreshed`, `credential_status` -> `credentials_status` | [A running agent's credentials](#a-running-agents-credentials) |
-| `admin_host_announce`, `minter_policy_report`, `minter` -> `minter_noted` | [The admin host](#the-admin-host) |
+| `admin_host_announce`, `minter_policy_report`, `minter` -> `minter_noted`, `minter_change_challenge`, `minter_change` -> `minter_changed` | [The admin host](#the-admin-host) |
 
 ### Answering a card
 
@@ -1163,6 +1163,26 @@ On each connect the host says whether it's the admin host, with
   reported policy from a host that says `admin: false`.
 - The policy report never holds a value.
 - Both are pushes, with no `request_id` and no reply.
+
+#### Changing the minter from the console
+
+The console's Minter page changes the admin host's policy and vault, a
+passkey per change, as an upgrade is (`minter_edit.py`):
+
+- `minter_change_challenge` (`session`, `change`) -> a challenge, once the
+  change is checked as it would be made. `change.op` is `set_credential`
+  (`label`, `entry` as in `minter.yml`), `remove_credential`, `set_host`
+  (`name`, `node_id`), `remove_host`, `vault_set` (`label`, `sealed`) or
+  `vault_delete`.
+- `minter_change` (`session`, `assertion`) -> `minter_changed` (`op`) or
+  `error`. The signature must be a passkey this host trusts, with user
+  verification, over the challenge issued for that change, to that session,
+  within two minutes. Then `minter_policy_report` goes again.
+
+A vault value never reaches the console: the browser seals it to the admin
+host's public key, for its label (`vault_seal.py`: X25519, HKDF-SHA256,
+AES-256-GCM, all in WebCrypto), and only the admin host opens it. The policy
+report lists the vault's labels and dates, never a value.
 
 #### The minter link
 

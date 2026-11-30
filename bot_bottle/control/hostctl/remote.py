@@ -209,8 +209,8 @@ class ConsoleLink:
     @classmethod
     def handles(cls) -> frozenset[str]:
         """Every message type `handle` acts on: the contract's `CONSOLE_MESSAGES`."""
-        return (cls.OWN | AuditLink.REQUESTS | UpgradeLink.REQUESTS | LibraryLink.REQUESTS
-                | ProjectLink.REQUESTS | frozenset(TranscriptLink.REQUESTS)
+        return (cls.OWN | AuditLink.REQUESTS | UpgradeLink.REQUESTS | AdminLink.REQUESTS
+                | LibraryLink.REQUESTS | ProjectLink.REQUESTS | frozenset(TranscriptLink.REQUESTS)
                 | frozenset(remote_actions.QUERIES) | frozenset(remote_actions.HOST_REQUESTS)
                 | frozenset(remote_actions.ANSWERS))
 
@@ -255,8 +255,9 @@ class ConsoleLink:
         elif kind == "history":
             await self._history(str(msg.get("agent_id", "")), msg.get("request_id"),
                                 msg.get("lines"))
-        elif kind in AuditLink.REQUESTS | UpgradeLink.REQUESTS:  # passkey-gated (ADR 0013, 0022)
-            await (self.audit_link if kind in AuditLink.REQUESTS else self.upgrades).handle(msg)
+        elif kind in AuditLink.REQUESTS | UpgradeLink.REQUESTS | AdminLink.REQUESTS:  # passkey
+            await (self.audit_link if kind in AuditLink.REQUESTS else self.upgrades  # 0013, 0022
+                   if kind in UpgradeLink.REQUESTS else self.admin).handle(msg)  # 0025
         elif kind in LibraryLink.REQUESTS | ProjectLink.REQUESTS:
             await (self.library if kind in LibraryLink.REQUESTS else self.projects).handle(msg)
         elif kind == "audit_query":
