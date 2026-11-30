@@ -67,14 +67,13 @@ def parse(proposed: str) -> NewRepo:
 def _token(forge: "ManifestForge") -> str:
     """The connected user's token: GitHub's app token renewed when due."""
     # pylint: disable=import-outside-toplevel
-    from ...contrib.github.user_token import current_token
+    from ...forge_minter import forge_token
     from ...forge_kinds import ForgeApiError
     from ...paths import host_secrets_path
     from ...secret_source import FileSecrets
     secrets = FileSecrets(host_secrets_path())
     try:
-        token = (current_token(forge.token_secret, secrets) if forge.kind == "github"
-                 else secrets.get(forge.token_secret))
+        token = forge_token(forge.kind, forge.token_secret, secrets)
     except ForgeApiError as e:
         raise CreateRepoError(str(e)) from e
     if not token:

@@ -1179,7 +1179,9 @@ request.
 - **The admin host serves it.** Its console link's endpoint also accepts
   ALPN `bot-bottle/minter/1`, and answers each request as the asking host's
   node id, which iroh authenticates. A node the policy doesn't know (not
-  named in `minter.yml`'s `hosts`) is refused. When `minter.yml` changes, the
+  named in `minter.yml`'s `hosts`) is refused. It also gives the account's
+  forges, a user's token and an `ssh` forge's key
+  ([git-gate.md](git-gate.md#forges-on-the-minter)). When `minter.yml` changes, the
   admin host sends `minter_policy_report` again, with its `hosts`. See [credentials](credentials.md#leases)
   for the requests, leases and limits.
 - **An agent host asks it** on the same endpoint, while its console link is

@@ -318,17 +318,16 @@ def _app_reach_lines(forge: Any, repo: str) -> tuple[list[str], bool]:
     GitHub). ([], False) otherwise, or when GitHub can't be asked (granting
     then says why)."""
     # pylint: disable=import-outside-toplevel
-    from ...contrib.github.user_token import (
-        ReauthorizeError, current_token, install_url, reachable,
-    )
+    from ...contrib.github.user_token import ReauthorizeError, install_url, reachable
     from ...forge_kinds import ForgeApiError
+    from ...forge_minter import forge_token
     from ...paths import host_secrets_path
     from ...secret_source import FileSecrets
     if getattr(forge, "kind", "") != "github" or not getattr(forge, "app", ""):
         return [], False
     owner_repo = repo.split("/", 1)[1] if "/" in repo else repo
     try:
-        token = current_token(forge.token_secret, FileSecrets(host_secrets_path()))
+        token = forge_token("github", forge.token_secret, FileSecrets(host_secrets_path()))
         if token is None:
             raise ReauthorizeError("no token")
         if reachable(token, owner_repo):

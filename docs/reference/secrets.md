@@ -129,6 +129,8 @@ A bottle grants repos (`gitea.example.com/acme/app:write`) and never names a tok
 
 A github.com token from the bot-bottle GitHub App expires. The file keeps `_REFRESH`, `_EXPIRES` and `_CLIENT_ID` lines beside it, and the host renews it.
 
+In an account with an admin host, forge tokens are the admin host's alone: other hosts get a user's token from its minter when they need one, and keep none in their secrets file ([git-gate.md](git-gate.md#forges-on-the-minter)).
+
 ### Host logins and model keys
 
 ```yaml

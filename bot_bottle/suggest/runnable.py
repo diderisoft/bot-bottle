@@ -73,10 +73,13 @@ def _load(name: str, dirs: Dirs) -> tuple[ManifestBottle, tuple[str, ...]] | Non
 
 
 def needed_secrets(bottle: ManifestBottle) -> list[str]:
-    """Secrets a launch of `bottle` resolves: each injected egress
-    credential and each granted repo's forge token."""
+    """Secrets a launch of `bottle` resolves on this host: each injected
+    egress credential and each granted repo's forge token, unless the
+    account's minter holds that (`forge_minter.holds`)."""
+    from ..forge_minter import holds  # pylint: disable=import-outside-toplevel
     names = [r.TokenRef for r in bottle.egress.routes if r.TokenRef]
-    names += [e.Key.forge_token_env for e in bottle.git if e.Key.forge_token_env]
+    names += [e.Key.forge_token_env for e in bottle.git
+              if e.Key.forge_token_env and not holds(e.Key.forge_token_env)]
     return list(dict.fromkeys(names))
 
 

@@ -179,6 +179,8 @@ class MinterService:
             reply = _error(None, link.DENIED, "this host isn't one of the minter's hosts: "
                            "on the admin host, `bot-bottle minter host add <name> "
                            f"{node or '<node-id>'}`")
+        elif kind in link.FORGE_REQUESTS:
+            reply = self._forge(node, str(kind), msg)
         else:
             reply = (self._obtain(node, msg) if kind == link.OBTAIN
                      else self._renew(node, msg) if kind == link.RENEW
@@ -187,6 +189,21 @@ class MinterService:
             self._limits.take(node, "failure", link.FAILURES_PER_MINUTE,
                               link.FAILURES_PER_MINUTE)
         reply["request_id"] = request_id
+        return reply
+
+    def _forge(self, node: str, kind: str, msg: dict[str, Any]) -> dict[str, Any]:
+        """The account's forges, a user's token or an `ssh` forge's key, for
+        any of the minter's hosts (`minter_forges`)."""
+        from . import minter_forges  # pylint: disable=import-outside-toplevel
+        try:
+            reply = minter_forges.answer(kind, msg)
+        except minter_forges.ForgeUnknown as e:
+            return _error(None, link.UNKNOWN, str(e))
+        except MinterError as e:
+            return _error(None, link.FAILED, str(e))
+        if kind != link.FORGES:  # what was handed out, never the value
+            self._audit(f"minter.{kind}", node=node,
+                        what=str(msg.get("secret") or msg.get("fingerprint") or ""))
         return reply
 
     def _issue(self, node: str, credential: str, project_bottle: bool, *, bottle: str,

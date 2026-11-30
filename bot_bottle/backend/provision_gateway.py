@@ -46,13 +46,14 @@ def token_dir(bottle_id: str) -> str:
 
 
 def github_token(secret: str) -> str | None:
-    """The user's GitHub token from the host secrets file, renewed first when
-    it's about to expire (`contrib/github/user_token.current_token`)."""
+    """The user's GitHub token: the minter's when this host's forges are,
+    else from the host secrets file, renewed first when it's about to expire
+    (`forge_minter.forge_token`)."""
     # pylint: disable=import-outside-toplevel
-    from ..contrib.github.user_token import current_token
+    from ..forge_minter import forge_token
     from ..paths import host_secrets_path
     from ..secret_source import FileSecrets
-    return current_token(secret, FileSecrets(host_secrets_path()))
+    return forge_token("github", secret, FileSecrets(host_secrets_path()))
 
 
 def github_token_expires(secret: str) -> int | None:
@@ -60,8 +61,11 @@ def github_token_expires(secret: str) -> int | None:
     for one that doesn't (or isn't known)."""
     # pylint: disable=import-outside-toplevel
     from ..contrib.github.user_token import EXPIRES_SUFFIX
+    from ..forge_minter import expires, holds
     from ..paths import host_secrets_path
     from ..secret_source import FileSecrets
+    if holds(secret):
+        return expires(secret)
     raw = FileSecrets(host_secrets_path()).get(secret + EXPIRES_SUFFIX) or ""
     return int(raw) if raw.isdigit() and int(raw) > 0 else None
 

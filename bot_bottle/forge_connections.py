@@ -17,7 +17,9 @@ goes only where its host connected it.
 
 `connections()` is the host's connection source; a launch asks it, not the
 tables. In the host controller it reads them (`ForgeStore`); anywhere else it
-asks the host controller (`FORGES_PATH`), which is their only writer.
+asks the host controller (`FORGES_PATH`), which is their only writer. A host
+whose account has an admin host, and isn't it, gets the account's forges from
+the minter instead, and connects none itself (`forge_minter`, ADR 0025).
 """
 
 from __future__ import annotations
@@ -467,6 +469,9 @@ def _ask(path: str, body: dict[str, object] | None = None) -> dict[str, object]:
 def connections() -> dict[str, ForgeConnection]:
     """The host's connection source: every forge connected, by host."""
     if host_access.in_host_controller():
+        from . import forge_minter  # pylint: disable=import-outside-toplevel
+        if forge_minter.active():
+            return forge_minter.connections()
         return _store().connections()
     # pylint: disable-next=import-outside-toplevel
     from .contract.hostctl import FORGES_PATH
@@ -475,13 +480,24 @@ def connections() -> dict[str, ForgeConnection]:
                                 for f in (found if isinstance(found, list) else []))}
 
 
+def local_connections() -> dict[str, ForgeConnection]:
+    """This host's own connections (the host controller), minter or not."""
+    return _store().connections()
+
+
 def get(host: str) -> ForgeConnection | None:
     return connections().get(host)
+
+
+def _refuse_on_agent_host() -> None:
+    from . import forge_minter  # pylint: disable=import-outside-toplevel
+    forge_minter.refuse_connecting()
 
 
 def add_user(conn: ForgeConnection, user: ForgeUser, *,
              make_default: bool = False) -> ForgeConnection:
     """`ForgeStore.add_user`, wherever this process is."""
+    _refuse_on_agent_host()
     if host_access.in_host_controller():
         return _store().add_user(conn, user, make_default=make_default)
     # pylint: disable-next=import-outside-toplevel
@@ -493,6 +509,7 @@ def add_user(conn: ForgeConnection, user: ForgeUser, *,
 
 def connect_server(conn: ForgeConnection) -> ForgeConnection:
     """`ForgeStore.connect_server`, wherever this process is."""
+    _refuse_on_agent_host()
     if host_access.in_host_controller():
         return _store().connect_server(conn)
     # pylint: disable-next=import-outside-toplevel
@@ -503,6 +520,7 @@ def connect_server(conn: ForgeConnection) -> ForgeConnection:
 
 def add_key(host: str, key: ForgeKey) -> ForgeConnection:
     """`ForgeStore.add_key`, wherever this process is."""
+    _refuse_on_agent_host()
     if host_access.in_host_controller():
         return _store().add_key(host, key)
     # pylint: disable-next=import-outside-toplevel
@@ -522,7 +540,11 @@ def remove_key(host: str, repo: str) -> ForgeKey:
 
 
 def refingerprint(path: str, fingerprint: str) -> int:
-    """`ForgeStore.refingerprint`, wherever this process is."""
+    """`ForgeStore.refingerprint`, wherever this process is. Nothing on a
+    host whose forges are the minter's: its keys are the minter's."""
+    from . import forge_minter  # pylint: disable=import-outside-toplevel
+    if forge_minter.active():
+        return 0
     if host_access.in_host_controller():
         return _store().refingerprint(path, fingerprint)
     # pylint: disable-next=import-outside-toplevel

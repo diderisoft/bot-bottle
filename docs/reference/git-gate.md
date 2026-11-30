@@ -258,6 +258,33 @@ becomes it with `--default`.
 
 Connecting again replaces the forge's `url`, `ssh` and pin.
 
+#### Forges on the minter
+
+An account with an admin host keeps its forges there, on its minter (ADR
+0025; `forge_minter.py`, `minter_forges.py`). Every other host of the account
+gets them over the [minter link](host-controller.md#the-minter-link):
+
+| Asks for | Gets | Kept |
+|---|---|---|
+| `forges` | every connection, with no secret: users by name, an `ssh` forge's keys by fingerprint | 30 seconds |
+| `forge_token` | a user's token, when a launch, a deploy key, a repo creation or the console's repo picker needs it | GitHub's until 5 minutes before it expires; Gitea's 10 minutes, in memory |
+| `forge_key` | an `ssh` forge's key, its private half | in `~/.bot-bottle/minter-forge-keys/` (0600), until the minter no longer has it |
+
+- Only the admin host renews a GitHub user token: its refresh token rotates,
+  so it has one holder. The token handed out lasts hours.
+- A Gitea token can't be minted short-lived from a personal access token, so
+  the token itself is handed out. It stays in memory, never in a file.
+- Forge API calls (deploy keys, repo creation, listing repos) run on the host
+  that needs them, with the token it was handed: the minter isn't in their
+  path.
+- `bot-bottle forge connect` (and the console's connect) refuses on such a
+  host, before any token is kept: connect on the admin host. The host's own
+  earlier connections are ignored, with a warning once; `bot-bottle forge
+  remove <host>` drops them.
+- A minter that can't be reached fails what needed the forge, saying so.
+
+A host with no admin host in its account keeps its own connections, as above.
+
 The CLI and the console's card both say the token each kind needs:
 
 | kind | token page | permissions |
