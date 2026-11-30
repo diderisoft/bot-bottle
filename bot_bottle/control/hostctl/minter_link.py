@@ -217,6 +217,12 @@ def request(msg: dict[str, Any], timeout: float = REQUEST_SECONDS) -> dict[str, 
     if attached is None:
         raise MinterUnreachable("this host isn't connected to its console, so it can't "
                                 "reach the minter; `bot-bottle pair` connects it")
+    try:
+        on_loop = asyncio.get_running_loop() is attached.loop
+    except RuntimeError:
+        on_loop = False
+    if on_loop:  # it would wait on itself: a caller's bug, said rather than hung
+        raise RuntimeError("the minter is asked from a worker thread, never the link's loop")
     future = asyncio.run_coroutine_threadsafe(attached.call(node, msg), attached.loop)
     try:
         return future.result(timeout)

@@ -261,6 +261,9 @@ Each database has one job and one writer
   through the host controller.
 - Grants resolve through them, never through a bottle's description of the
   forge ([ADR 0019](../decisions/0019-forges-are-described-in-bottles-connected-on-hosts.md)).
+- On a host whose account has an admin host, and that isn't it, the
+  connections are the minter's: the tables aren't read, and a forge is
+  connected on the admin host ([git-gate.md](git-gate.md#forges-on-the-minter)).
 
 ### Bottled agents
 

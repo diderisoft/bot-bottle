@@ -11,9 +11,21 @@ stream, answered by one JSON line. The requests:
 - `retire {lease}`: end the lease, and revoke what it made. `retired`.
 
 `obtained` carries `lease`, `kind`, `values`, `principal`, `readable` and
-`expires_at` (the lease's end, ISO 8601, UTC). Any request may be answered
-`minter_error` with `code` (one of `ERROR_CODES`) and `error`, plus
-`retry_after` (seconds) for `rate_limited`.
+`expires_at` (the lease's end, ISO 8601, UTC).
+
+The account's forge connections are the minter's too:
+
+- `forges {}`: every connection, as `forge_connections.ForgeConnection`
+  JSON with no secret: users by name and token secret name, an `ssh` forge's
+  keys by fingerprint with no path. `forges` answers it.
+- `forge_token {secret}`: a connected user's token, by its secret name, to
+  use now (a GitHub user token lasts hours; a Gitea token is the token).
+  `forge_token` answers it: `token`, `expires_at` or null.
+- `forge_key {host, fingerprint}`: an `ssh` forge's key, its private half.
+  `forge_key` answers it: `private_key`.
+
+Any request may be answered `minter_error` with `code` (one of
+`ERROR_CODES`) and `error`, plus `retry_after` (seconds) for `rate_limited`.
 """
 
 from __future__ import annotations
@@ -23,7 +35,11 @@ ALPN = b"bot-bottle/minter/1"
 OBTAIN = "obtain"
 RENEW = "renew"
 RETIRE = "retire"
-REQUESTS = frozenset({OBTAIN, RENEW, RETIRE})
+FORGES = "forges"
+FORGE_TOKEN = "forge_token"
+FORGE_KEY = "forge_key"
+FORGE_REQUESTS = frozenset({FORGES, FORGE_TOKEN, FORGE_KEY})
+REQUESTS = frozenset({OBTAIN, RENEW, RETIRE}) | FORGE_REQUESTS
 
 OBTAINED = "obtained"
 RETIRED = "retired"
@@ -52,6 +68,7 @@ MAX_LINE = 64 * 1024
 
 __all__ = [
     "ALPN", "BAD_REQUEST", "DENIED", "ERROR_CODES", "FAILED", "FAILURES_PER_MINUTE",
+    "FORGES", "FORGE_KEY", "FORGE_REQUESTS", "FORGE_TOKEN",
     "LEASE_SECONDS", "MAX_LINE", "MAX_LIVE_LEASES", "MINTER_ERROR", "OBTAIN", "OBTAINED",
     "RATE_LIMITED", "RENEW", "REQUESTS", "REQUESTS_PER_MINUTE", "REQUEST_BURST", "RETIRE",
     "RETIRED", "UNKNOWN",

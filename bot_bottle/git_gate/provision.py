@@ -24,13 +24,11 @@ if TYPE_CHECKING:
     from .plan import GitGatePlan
 
 def _forge_token(provider: str, name: str, secrets: SecretSource) -> str | None:
-    """The forge token in secret `name`; a GitHub user access token is renewed
-    first when it's about to expire (`contrib/github/user_token.py`)."""
-    if provider == "github":
-        # pylint: disable-next=import-outside-toplevel
-        from ..contrib.github.user_token import current_token
-        return current_token(name, secrets)
-    return secrets.get(name)
+    """The forge token in secret `name`: the minter's when this host's
+    forges are, else this host's, a GitHub user token renewed first when it's
+    about to expire (`forge_minter.forge_token`)."""
+    from ..forge_minter import forge_token  # pylint: disable=import-outside-toplevel
+    return forge_token(provider, name, secrets)
 
 
 def _provision_dynamic_key(

@@ -18,7 +18,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from . import forge_alerts
-from .forge_connect import ConnectError, connected_secret, record
+from .forge_connect import ConnectError, connected_secret, record, refuse_on_agent_host
 from .forge_connections import ForgeConnection, ForgeUser
 
 GITHUB_HOST = "github.com"
@@ -74,6 +74,7 @@ def authorize(config: Any, *, on_code: Any, make_default: bool = False,
     # pylint: disable-next=import-outside-toplevel
     from .contrib.github.user_token import start_device, wait_for_token
     from .forge_kinds import ForgeApiError
+    refuse_on_agent_host()
     try:
         device = start_device(config.client_id)
         on_code(device)
@@ -117,6 +118,7 @@ def start_background(*, config: Any = None) -> dict[str, object]:
     # pylint: disable-next=import-outside-toplevel
     from .contrib.github.user_token import app_config, start_device, wait_for_token
     from .forge_kinds import ForgeApiError
+    refuse_on_agent_host()
     config = config or app_config()
     try:
         device = start_device(config.client_id)
@@ -166,8 +168,10 @@ def status(config: Any = None) -> dict[str, object]:
     """The app this host uses, the console's flow in progress, and who's
     connected with which installations (or why that can't be told)."""
     # pylint: disable=import-outside-toplevel
-    from .contrib.github.user_token import app_config, current_token, installations
+    from .contrib.github.user_token import app_config, installations
     from .forge_kinds import ForgeApiError
+    from .forge_minter import forge_token
+    from .manifest.util import ManifestError
     from .paths import host_secrets_path
     from .secret_source import FileSecrets
     config = config or app_config()
@@ -179,12 +183,12 @@ def status(config: Any = None) -> dict[str, object]:
         info: dict[str, object] = {"forge": GITHUB_HOST, "login": user.name, "app": user.app,
                                    "default": user.default, "installations": []}
         try:
-            token = current_token(user.token_secret, secrets)
+            token = forge_token("github", user.token_secret, secrets)
             if token is None:
                 info["error"] = "its token isn't in the host secrets; connect GitHub again"
             else:
                 info["installations"] = installations(token)
-        except ForgeApiError as e:
+        except (ForgeApiError, ManifestError) as e:
             info["error"] = str(e)
         connected.append(info)
     authorized = [c for c in connected if "error" not in c]
@@ -199,8 +203,9 @@ def connected_token(secret_name: str = "") -> tuple[str, str] | None:
     there's none or its token no longer works (renewed first when it's about
     to expire)."""
     # pylint: disable=import-outside-toplevel
-    from .contrib.github.user_token import current_token
     from .forge_kinds import ForgeApiError
+    from .forge_minter import forge_token
+    from .manifest.util import ManifestError
     from .paths import host_secrets_path
     from .secret_source import FileSecrets
     secrets = FileSecrets(host_secrets_path())
@@ -208,8 +213,8 @@ def connected_token(secret_name: str = "") -> tuple[str, str] | None:
         if secret_name and user.token_secret != secret_name:
             continue
         try:
-            token = current_token(user.token_secret, secrets)
-        except ForgeApiError:
+            token = forge_token("github", user.token_secret, secrets)
+        except (ForgeApiError, ManifestError):
             continue
         if token:
             return user.name, token

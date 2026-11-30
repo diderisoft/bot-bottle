@@ -95,6 +95,18 @@ def normalize_url(url: str) -> str:
     return (url if "://" in url else f"https://{url}").rstrip("/")
 
 
+def refuse_on_agent_host() -> None:
+    """ConnectError when this host's forges are its account's minter's: they're
+    connected on the admin host (ADR 0025), before any token is kept here."""
+    # pylint: disable=import-outside-toplevel
+    from .forge_minter import refuse_connecting
+    from .manifest.util import ManifestError
+    try:
+        refuse_connecting()
+    except ManifestError as e:
+        raise ConnectError(str(e)) from e
+
+
 def connect(url: str, token: str, *, ssh: str = "", kind: str = "",
             make_default: bool = False, transport: str = "") -> Connected:
     """`bot-bottle forge connect`, for the CLI and the console alike: check the
@@ -111,6 +123,7 @@ def connect(url: str, token: str, *, ssh: str = "", kind: str = "",
     from .paths import host_secrets_path
     from .secret_source import write_secret
 
+    refuse_on_agent_host()
     url = normalize_url(url)
     if url.startswith("ssh://"):
         raise ConnectError(f"an SSH server is connected on its host, with the key files "
@@ -182,6 +195,7 @@ def connect_ssh(ssh: str, host_key: str = "") -> ForgeConnection:
     instead: a server this host can't reach yet), and keeps the keys already
     added; they're added with `forge key add`. ConnectError saying what's
     wrong."""
+    refuse_on_agent_host()
     # pylint: disable-next=import-outside-toplevel
     from .git_gate.host_key import fetch_host_key
     ssh = ssh.strip().rstrip("/")

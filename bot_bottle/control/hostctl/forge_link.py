@@ -68,11 +68,10 @@ def _secrets() -> Any:
 
 
 def _token(kind: str, secret_name: str) -> str | None:
-    """A connected user's token: GitHub's App token renewed when due."""
-    # pylint: disable-next=import-outside-toplevel
-    from ...contrib.github.user_token import current_token
-    secrets = _secrets()
-    return current_token(secret_name, secrets) if kind == "github" else secrets.get(secret_name)
+    """A connected user's token: the minter's when this host's forges are,
+    else GitHub's App token renewed when due (`forge_minter.forge_token`)."""
+    from ...forge_minter import forge_token  # pylint: disable=import-outside-toplevel
+    return forge_token(kind, secret_name, _secrets())
 
 
 def _user_state(conn: Any, user: Any) -> dict[str, Any]:
