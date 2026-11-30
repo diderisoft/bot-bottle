@@ -1,8 +1,9 @@
-"""Unit: where a secret value comes from (`?`, `${VAR}`, `secret:NAME`), for
-env entries and a route's `inspect.auth.token`: resolving each form with and
-without someone to ask, the compatibility fallbacks and their warnings, the
-save offer, the `token_ref` alias, trust, the push scan's held values and the
-writers."""
+"""Unit: where a secret value comes from (`${VAR}`, `secret:NAME`), for env
+entries and a route's `auth.value`: resolving each form with and without
+someone to ask, the compatibility fallbacks and their warnings, the save
+offer, the push scan's held values and the writers; and the values supplied at
+launch that went in 0.1.26 (`?`, `secret:${VAR}`), refused saying what
+replaces them."""
 
 from __future__ import annotations
 
@@ -60,7 +61,6 @@ class _Store(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.path = self.dir / "secrets"
         self.ask = self.enterContext(mock.patch("bot_bottle.env._read_secret_silent"))
-        self.shown = self.enterContext(mock.patch("bot_bottle.env._read_shown"))
         # A terminal is there to ask; `TestNoOneToAsk` takes it away.
         self.enterContext(mock.patch("bot_bottle.env.can_ask", return_value=True))
         self.save = self.enterContext(mock.patch("bot_bottle.env._confirm_save",
@@ -106,7 +106,7 @@ class TestKinds(unittest.TestCase):
 
     def test_bot_bottles_own_secrets_are_refused_everywhere_a_manifest_names_one(self) -> None:
         for env in ({"K": "secret:BB_HOST_CONSOLE_ACCESS_TOKEN"},
-                    {"K": "secret:${BB_HOST_FORGE_GITHUB_COM__BOT_TOKEN}"},
+                    {"K": "${BB_HOST_FORGE_GITHUB_COM__BOT_TOKEN}"},
                     {"K": "${bb_host_x}"},
                     {"BB_HOST_CONSOLE_ACCESS_TOKEN": "?"}):
             with self.subTest(env=env), self.assertRaisesRegex(ManifestError, "reserved"):
@@ -118,72 +118,15 @@ class TestKinds(unittest.TestCase):
             {"K": "secret:BOT_BOTTLE_CLAUDE_OAUTH_TOKEN"}).bottle.env["K"])
 
     def test_the_documented_example_loads(self) -> None:
-        text = ("---\nenv:\n  NPM_TOKEN: ?Paste your npm token\n  GH_TOKEN: ${GITHUB_PAT}\n"
+        text = ("---\nenv:\n  NPM_TOKEN: secret:NPM_TOKEN\n  GH_TOKEN: ${GITHUB_PAT}\n"
                 "  OPENAI_API_KEY: secret:OPENAI_API_KEY\negress:\n  routes:\n"
                 "    - host: api.example.com\n"
                 "      auth: { type: bearer, value: secret:EXAMPLE_API_TOKEN }\n---\n")
         bottle = resolve_bottles({"doc": parse_frontmatter(text)[0]})["doc"]
         self.assertEqual("EXAMPLE_API_TOKEN", bottle.egress.routes[0].TokenRef)
-        self.assertEqual({"NPM_TOKEN": "?Paste your npm token", "GH_TOKEN": "${GITHUB_PAT}",
+        self.assertEqual({"NPM_TOKEN": "secret:NPM_TOKEN", "GH_TOKEN": "${GITHUB_PAT}",
                           "OPENAI_API_KEY": "secret:OPENAI_API_KEY"}, dict(bottle.env))
 
-
-class TestPrompt(_Store):
-    def test_interactive_asks_every_launch_and_hints_at_a_saved_value(self) -> None:
-        self.ask.return_value = "typed"
-        resolved = resolve_env(_manifest({"FOO": "secret:?Paste FOO"}),
-                               self.secrets(FOO="saved"))
-        self.assertEqual({"FOO": "typed"}, resolved.forwarded)
-        self.ask.assert_called_once_with("FOO", "Paste FOO")
-        self.info.assert_called_once_with(
-            "(a saved FOO exists; write FOO: secret:FOO to use it without asking)")
-        self.assertEqual([], self.warned())
-
-    def test_a_plain_question_is_asked_shown_not_hidden(self) -> None:
-        self.shown.return_value = "eu-west-1"
-        resolved = resolve_env(_manifest({"REGION": "?Which region"}), self.secrets())
-        self.assertEqual({"REGION": "eu-west-1"}, resolved.forwarded)
-        self.shown.assert_called_once_with("REGION", "Which region")
-        self.ask.assert_not_called()
-
-    def test_interactive_without_a_saved_value_asks_without_a_hint(self) -> None:
-        self.ask.return_value = "typed"
-        resolve_env(_manifest({"FOO": "secret:?"}), self.secrets())
-        self.ask.assert_called_once_with("FOO", "")
-        self.info.assert_not_called()
-
-    def test_an_answer_typed_on_the_cli_is_used_without_asking_again(self) -> None:
-        resolved = resolve_env(_manifest({"FOO": "secret:?"}),
-                               self.secrets(answers={"FOO": "typed"}, FOO="saved"), prompt=False)
-        self.assertEqual({"FOO": "typed"}, resolved.forwarded)
-        self.ask.assert_not_called()
-        self.assertEqual([], self.warned())
-
-    def test_no_one_to_ask_uses_the_saved_value_with_a_warning(self) -> None:
-        for raw, asks in (("?", "?"), ("secret:?", "secret:?")):
-            self.warn.reset_mock()
-            resolved = resolve_env(_manifest({"FOO": raw}), self.secrets(FOO="saved"),
-                                   prompt=False)
-            self.assertEqual({"FOO": "saved"}, resolved.forwarded)
-            self.assertEqual([f"FOO: {asks} asks at every launch; there's no one to ask here, "
-                              "so the saved value is used. Write FOO: secret:FOO to say so."],
-                             self.warned())
-        self.ask.assert_not_called()
-        self.shown.assert_not_called()
-
-    def test_no_one_to_ask_uses_the_environments_value_with_a_warning(self) -> None:
-        resolved = resolve_env(_manifest({"FOO": "secret:?"}), self.secrets(env={"FOO": "env"}),
-                               prompt=False)
-        self.assertEqual({"FOO": "env"}, resolved.forwarded)
-        self.assertEqual(["FOO: secret:? asks at every launch; there's no one to ask here, so "
-                          "the value in the environment is used. Write FOO: secret:${FOO} to "
-                          "say so."], self.warned())
-
-    def test_no_one_to_ask_and_nothing_saved_fails(self) -> None:
-        with self.assertRaises(MissingEnvVarError) as cm:
-            resolve_env(_manifest({"FOO": "?"}), self.secrets(), prompt=False)
-        self.assertEqual("FOO", cm.exception.var_name)
-        self.assertIn("prompting is not allowed", str(cm.exception))
 
 
 class TestNoOneToAsk(unittest.TestCase):
@@ -215,21 +158,6 @@ class TestNoOneToAsk(unittest.TestCase):
         self.enterContext(mock.patch.object(self.env.sys, "stderr", mock.Mock(
             isatty=mock.Mock(return_value=stderr))))
 
-    def test_without_a_tty_to_read_a_question_falls_back_whatever_stderr_is(self) -> None:
-        for stderr in (True, False):
-            for raw in ("?", "secret:?Paste it"):
-                with self.subTest(stderr=stderr, raw=raw):
-                    self.terminals(stdin=False, stderr=stderr)
-                    self.assertFalse(self.env.can_ask())
-                    self.warn.reset_mock()
-                    resolved = resolve_env(_manifest({"TEST_HELD_SECRET": raw}),
-                                           self.secrets(TEST_HELD_SECRET="saved-value"))
-                    self.assertEqual({"TEST_HELD_SECRET": "saved-value"}, resolved.forwarded)
-                    self.assertIn("there's no one to ask here",
-                                  self.warn.call_args.args[0])
-        self.info.assert_not_called()  # no "a saved ... exists" hint
-        self.die.assert_not_called()
-
     def test_a_missing_stored_secret_fails_with_the_file_hint(self) -> None:
         self.terminals(stdin=False, stderr=True)
         with self.assertRaises(MissingEnvVarError) as cm:
@@ -239,7 +167,7 @@ class TestNoOneToAsk(unittest.TestCase):
 
     def test_the_cli_asks_nothing(self) -> None:
         self.terminals(stdin=False, stderr=True)
-        self.assertEqual({}, self.env.ask_env(_manifest({"A": "?", "B": "secret:NAME"}),
+        self.assertEqual({}, self.env.ask_env(_manifest({"B": "secret:NAME"}),
                                               self.secrets()))
 
     def test_a_terminal_on_stdin_or_dev_tty_can_ask(self) -> None:
@@ -267,13 +195,6 @@ class TestHostEnv(_Store):
             self.assertEqual(["GH_TOKEN: ${GITHUB_PAT} read GITHUB_PAT from the secrets file; "
                               "write secret:GITHUB_PAT for that."], self.warned())
         self.ask.assert_not_called()
-
-    def test_a_secret_env_value_reads_the_same_and_says_so_in_its_warning(self) -> None:
-        resolved = resolve_env(_manifest({"GH_TOKEN": "secret:${GITHUB_PAT}"}),
-                               self.secrets(GITHUB_PAT="file"), prompt=False)
-        self.assertEqual({"GH_TOKEN": "file"}, resolved.forwarded)
-        self.assertEqual(["GH_TOKEN: secret:${GITHUB_PAT} read GITHUB_PAT from the secrets file; "
-                          "write secret:GITHUB_PAT for that."], self.warned())
 
     def test_in_neither_fails_naming_the_variable(self) -> None:
         with self.assertRaises(MissingEnvVarError) as cm:
@@ -330,6 +251,27 @@ class TestStored(_Store):
             self.assertEqual([True, False, True], [_confirm_save("N") for _ in range(3)])
 
 
+class TestLaunchValuesWent(unittest.TestCase):
+    """Values typed at launch and secrets from the launching shell went in
+    0.1.26 (ADR 0025): each is refused wherever a manifest names a value,
+    saying what replaces it."""
+
+    def test_refused_in_env_routes_and_credentials(self) -> None:
+        for raw, says in (("?", "typed at launch"), ("?Paste it", "typed at launch"),
+                          ("secret:?Paste it", "typed at launch"),
+                          ("secret:${GH_PAT}", "put GH_PAT=<value> in ~/.bot-bottle/secrets")):
+            with self.subTest(raw=raw):
+                with self.assertRaisesRegex(ManifestError, says):
+                    _manifest({"K": raw})
+                with self.assertRaisesRegex(ManifestError, says):
+                    _manifest({}, [_auth_route({"value": raw})])
+                with self.assertRaisesRegex(ManifestError, says):
+                    ManifestIndex.from_json_obj({
+                        "bottles": {"dev": {"credentials": {"tok": {
+                            "source": "aws_role", "role_arn": raw}}}},
+                        "agents": {"demo": {}}}).load_for_agent("demo", ("dev",))
+
+
 class TestRouteAuth(unittest.TestCase):
     def route(self, auth: dict[str, Any]) -> ManifestEgressRoute:
         return _manifest({}, [{"host": "api.example.com", "auth": auth}]
@@ -376,16 +318,8 @@ class TestRouteAuth(unittest.TestCase):
             self.assertEqual(f"bottle 'dev' egress route api.example.com: {new} "
                              f"(see docs/reference/manifest.md)", str(cm.exception))
 
-    def test_a_secret_env_value_is_taken(self) -> None:
-        route = self.route({"type": "bearer", "value": "secret:${GH_PAT}"})
-        self.assertEqual(("GH_PAT", True), (route.TokenRef, route.TokenFromEnv))
-        self.assertEqual({"type": "bearer", "value": "secret:${GH_PAT}"},
-                         route_document(route)["auth"])  # type: ignore[index]
-
     def test_only_secret_name_is_a_value(self) -> None:
-        with self.assertRaisesRegex(ManifestError, "secret:\\? isn't taken here"):
-            self.route({"type": "bearer", "value": "secret:?Paste it"})
-        for bad in ("?Paste it", "${API_TOKEN}", "hunter2-literal"):
+        for bad in ("${API_TOKEN}", "hunter2-literal"):
             with self.subTest(bad), \
                     self.assertRaisesRegex(ManifestError, "auth.value takes secret:NAME") as cm:
                 self.route({"type": "bearer", "value": bad})
@@ -455,20 +389,6 @@ class TestRouteTokenResolution(unittest.TestCase):
         with self.assertRaisesRegex(MissingEnvVarError, "reserved"):
             self.resolve(self.source({}, {}, {"BB_HOST_X": "tok"}), "BB_HOST_X")
 
-    def test_a_secret_env_route_value_reads_the_environment_first(self) -> None:
-        source = EgressTokenSecrets(
-            MappingSecrets({}),
-            LaunchSecrets(MappingSecrets({"GH": "env"}), MappingSecrets({"GH": "file"})),
-            frozenset(), frozenset({"GH"}))
-        self.assertEqual({"EGRESS_TOKEN_0": "env"}, self.resolve(source, "GH"))
-        self.warn.assert_not_called()
-        source = EgressTokenSecrets(
-            MappingSecrets({}), LaunchSecrets(MappingSecrets({}), MappingSecrets({"GH": "file"})),
-            frozenset(), frozenset({"GH"}))
-        self.assertEqual({"EGRESS_TOKEN_0": "file"}, self.resolve(source, "GH"))
-        self.assertIn("route secret:${GH} read GH from the secrets file",
-                      self.warn.call_args.args[0])
-
     def test_a_providers_token_resolves_as_before(self) -> None:
         # Not one of the bottle's routes: env, then store, no warning.
         self.assertEqual({"EGRESS_TOKEN_0": "env"}, self.resolve(
@@ -478,16 +398,14 @@ class TestRouteTokenResolution(unittest.TestCase):
 
 class TestHeldForThePushScan(unittest.TestCase):
     def test_only_secret_marked_values_are_held_and_short_ones_are_not(self) -> None:
-        manifest = _manifest({"ASKED": "?", "FROM_ENV": "${GITHUB_PAT}", "STORED": "secret:K",
-                              "HIDDEN": "secret:?", "SECRET_ENV": "secret:${GH}",
-                              "SHORT": "secret:S", "PLAIN": "literal-value-long"})
+        manifest = _manifest({"FROM_ENV": "${GITHUB_PAT}", "STORED": "secret:K",
+                              "OTHER": "secret:K2", "SHORT": "secret:S",
+                              "PLAIN": "literal-value-long"})
         plan = SimpleNamespace(
             egress_plan=SimpleNamespace(canary="", canary_env=""), manifest=manifest,
-            forwarded_env={"ASKED": "asked-value-1", "FROM_ENV": "env-value-12",
-                           "STORED": "stored-value-1", "HIDDEN": "hidden-value-1",
-                           "SECRET_ENV": "secret-env-value", "SHORT": "1234"})
-        self.assertEqual({"HELD_ENV_STORED": "stored-value-1", "HELD_ENV_HIDDEN": "hidden-value-1",
-                          "HELD_ENV_SECRET_ENV": "secret-env-value"},
+            forwarded_env={"FROM_ENV": "env-value-12", "STORED": "stored-value-1",
+                           "OTHER": "other-value-12", "SHORT": "1234"})
+        self.assertEqual({"HELD_ENV_STORED": "stored-value-1", "HELD_ENV_OTHER": "other-value-12"},
                          held_secret_values(plan))  # type: ignore[arg-type]
 
 
@@ -512,11 +430,11 @@ class TestUnmarkedWarning(unittest.TestCase):
         from bot_bottle.manifest import bottle as bottle_module
         with mock.patch.object(bottle_module, "_WARNED", set()), \
                 mock.patch("bot_bottle.lib.log.warn") as warn:
-            _manifest({"API_KEY": "?", "GH_PAT": "${X}", "REGION": "?", "OK_TOKEN": "secret:?",
+            _manifest({"GH_PAT": "${X}", "REGION": "${R}", "OK_TOKEN": "secret:OK_TOKEN",
                        "DB_PASSWORD": "lit"})
         self.assertEqual(
-            ["API_KEY isn't marked secret; write secret:? (or secret:${VAR}) to treat it as one.",
-             "GH_PAT isn't marked secret; write secret:? (or secret:${VAR}) to treat it as one."],
+            ["GH_PAT isn't marked secret; put it in ~/.bot-bottle/secrets and write "
+             "secret:GH_PAT to treat it as one."],
             [c.args[0] for c in warn.call_args_list])
 
 

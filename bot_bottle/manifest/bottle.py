@@ -41,16 +41,16 @@ _WARNED: set[str] = set()
 
 
 def _warn_unmarked(var: str, value: str) -> None:
-    """Warn (once per variable) when a plain `?` or `${VAR}` has a name that
-    says it holds a secret: only `secret:` marks one."""
-    kind = secret_ref.kind(value)
-    if secret_ref.is_secret(value) or kind not in (secret_ref.PROMPT, secret_ref.HOST_ENV) \
+    """Warn (once per variable) when a plain `${VAR}` has a name that says it
+    holds a secret: only `secret:NAME` (from the secrets file) marks one."""
+    if secret_ref.kind(value) != secret_ref.HOST_ENV \
             or not secret_ref.secret_looking(var) or var in _WARNED:
         return
     _WARNED.add(var)
     # pylint: disable-next=import-outside-toplevel
     from ..lib.log import warn
-    warn(f"{var} isn't marked secret; write secret:? (or secret:${{VAR}}) to treat it as one.")
+    warn(f"{var} isn't marked secret; put it in ~/.bot-bottle/secrets and write "
+         f"secret:{var} to treat it as one.")
 
 
 @dataclass(frozen=True)
@@ -186,18 +186,15 @@ class ManifestBottle:
                 if not isinstance(value, str):
                     raise ManifestError(
                         f"env entry {var} in bottle '{name}' must be a string "
-                        f"(was {type(value).__name__}). Write \"?<message>\" (asked at "
-                        f"launch), \"${{VAR}}\" (from your environment) or \"secret:NAME\" "
-                        f"(from the secrets file); \"secret:?\" and \"secret:${{VAR}}\" "
-                        f"mark the first two secret. Use \"@label\" for a credential."
+                        f"(was {type(value).__name__}). Write \"secret:NAME\" (from the "
+                        f"secrets file), \"${{VAR}}\" (from your environment, not secret) "
+                        f"or \"@label\" for a credential."
                     )
                 if is_cred_ref(value):
                     # `@label` → credential placeholder; validated in check_cred_refs.
                     env_cred_vars[var] = parse_cred_label(value)
                     env[var] = value
                     continue
-                # A prompt entry falls back to the secret saved under its
-                # own name, so the name can't be a reserved one either.
                 problem = secret_ref.reserved_problem(var) or secret_ref.problem(value)
                 if problem:
                     raise ManifestError(f"env entry {var} in bottle '{name}': {problem}")

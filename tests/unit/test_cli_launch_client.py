@@ -41,17 +41,15 @@ def _index(env: dict[str, str], *, egress: bool = False, forge: bool = False) ->
 
 class TestSecrets(unittest.TestCase):
     def test_only_the_names_the_bottle_needs_are_sent(self) -> None:
-        manifest = _index({"A": "${HOST_A}", "B": "?Your B", "C": "literal",
-                           "D": "secret:STORED_D"},
+        manifest = _index({"A": "${HOST_A}", "C": "literal", "D": "secret:STORED_D"},
                           egress=True, forge=True).load_for_agent("demo", ("dev",))
-        self.assertEqual({"HOST_A": "", "B": "?Your B", "STORED_D": "secret:STORED_D",
-                          "TOK": "", "FORGE": ""},
+        self.assertEqual({"HOST_A": "", "STORED_D": "secret:STORED_D", "TOK": "", "FORGE": ""},
                          launch_client.needed_secrets(manifest))
-        source = MappingSecrets({"HOST_A": "a", "B": "b", "TOK": "t", "FORGE": "f",
+        source = MappingSecrets({"HOST_A": "a", "TOK": "t", "FORGE": "f",
                                  "STORED_D": "env-d", "UNRELATED": "nope"})
         # Only what may be read from the CLI's env: a `secret:NAME` is the
         # store's, which the host controller reads itself.
-        self.assertEqual({"HOST_A": "a", "B": "b", "TOK": "t", "FORGE": "f"},
+        self.assertEqual({"HOST_A": "a", "TOK": "t", "FORGE": "f"},
                          launch_client.resolve_secrets(manifest, source))
 
     def test_tmux_attach_env_drops_tmux_and_needs_a_usable_term(self) -> None:
@@ -78,20 +76,21 @@ class TestSecrets(unittest.TestCase):
             manifest = index.load_for_agent("demo", ("dev",))
             self.assertIn(name, launch_client.needed_secrets(manifest))
 
-    def test_question_entries_are_asked_only_when_interactive(self) -> None:
-        index = _index({"B": "secret:?Your B", "A": "${HOST_A}"})
-        source = MappingSecrets({"HOST_A": "a", "B": "saved"})
+    def test_a_missing_stored_secret_is_asked_only_when_interactive(self) -> None:
+        index = _index({"B": "secret:B_TOKEN", "A": "${HOST_A}"})
+        source = MappingSecrets({"HOST_A": "a"})
         with mock.patch.object(launch_client, "secrets_from_env", return_value=source), \
              mock.patch.object(launch_client, "confirm_host_keys", return_value={}), \
              mock.patch("bot_bottle.env.can_ask", return_value=True), \
+             mock.patch("bot_bottle.env._confirm_save", return_value=False), \
              mock.patch("bot_bottle.env._read_secret_silent", return_value="typed") as ask, \
              mock.patch("bot_bottle.env.info"):
             request = launch_client.prepare_request(
                 LaunchRequest(agent="demo", bottles=("dev",)), index, interactive=True)
-            # Asked even though a saved B exists; the answer rides apart.
-            ask.assert_called_once_with("B", "Your B")
+            # The answer rides apart from the env's values.
+            self.assertEqual("B_TOKEN", ask.call_args.args[0])
             self.assertEqual({"B": "typed"}, request.answers)
-            self.assertEqual({"HOST_A": "a", "B": "saved"}, request.secrets)
+            self.assertEqual({"HOST_A": "a"}, request.secrets)
             ask.reset_mock()
             request = launch_client.prepare_request(
                 LaunchRequest(agent="demo", bottles=("dev",)), index, interactive=False)

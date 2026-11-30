@@ -146,13 +146,11 @@ def _about(body: str) -> str:
 
 def _secret(route: dict[str, Any]) -> str:
     """Where the route's injected credential comes from: `secrets file NAME`
-    for `value: secret:NAME`, `secret env VAR` for `secret:${VAR}`."""
+    for `value: secret:NAME`."""
     auth = route.get("auth")
     if not isinstance(auth, dict):
         return ""
     value = auth.get("value")
-    if isinstance(value, str) and secret_ref.kind(value) == secret_ref.HOST_ENV:
-        return f"secret env {secret_ref.host_var(value)}"
     ref = secret_ref.stored_name(value) if isinstance(value, str) else ""
     return f"secrets file {ref}" if ref else ""
 

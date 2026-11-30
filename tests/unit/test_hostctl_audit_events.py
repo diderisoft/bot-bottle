@@ -146,7 +146,7 @@ class WhatRan(unittest.TestCase):
         # password holds one. A reference under such a key is kept.
         content = manifest_content(_manifest(
             {"env": {"DB_PASSWORD": "hunter2hunter2", "API_TOKEN": "secret:TOK",
-                     "ASKED_SECRET": "secret:?the db password"}},
+                     "SHELL_TOKEN": "${SHELL_TOKEN}"}},
             {"agent_provider": {"harness": "pi", "settings": {
                 "provider": "acme", "api_key": "my-private-provider-key-123"}}}))
         text = canonical(content)
@@ -155,8 +155,8 @@ class WhatRan(unittest.TestCase):
         env = content["bottle"]["env"]
         self.assertEqual("[redacted]", env["DB_PASSWORD_redacted"])
         self.assertEqual("secret:TOK", env["API_TOKEN_ref"])
-        # Asked at launch: a reference too.
-        self.assertEqual("secret:?the db password", env["ASKED_SECRET_ref"])
+        # From the shell: a reference too.
+        self.assertEqual("${SHELL_TOKEN}", env["SHELL_TOKEN_ref"])
         self.assertEqual("[redacted]",
                          content["agent"]["agent_provider"]["settings"]["api_key_redacted"])
 

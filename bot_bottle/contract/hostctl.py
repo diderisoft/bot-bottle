@@ -350,8 +350,8 @@ class LaunchRequest:
     copy_cwd: bool = False
     # Values from the CLI's environment, by name (what `${VAR}` reads).
     secrets: dict[str, str] = field(default_factory=dict, repr=False)
-    # Values the user typed at this launch, by env entry name (a `?` entry, or
-    # a `secret:NAME` the store lacked).
+    # Values the user typed at this launch, by env entry name (a
+    # `secret:NAME` the store lacked).
     answers: dict[str, str] = field(default_factory=dict, repr=False)
     # Repo name -> the upstream host key the user confirmed.
     host_keys: dict[str, str] = field(default_factory=dict)

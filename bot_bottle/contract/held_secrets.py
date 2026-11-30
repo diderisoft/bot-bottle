@@ -2,7 +2,7 @@
 
 Registration gives the orchestrator one map per bottle: injected upstream
 credentials (`EGRESS_TOKEN_*`) and the secrets the bottle holds (`HELD_*`: its
-canary and its `?` env values). The gateway gets it back on `/resolve`:
+canary and its env values marked secret). The gateway gets it back on `/resolve`:
 
 - egress blocks the injected tokens per the route's on-match policy, and the
   canary always. It doesn't block the bottle's own env secrets, which may

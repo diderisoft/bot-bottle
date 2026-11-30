@@ -178,8 +178,8 @@ never enter the agent.
   re-signs them with the real key after DLP, and redacts the real session
   token from responses ([gateway.md](../reference/gateway.md#aws-sigv4-re-signing)).
 
-**Not covered:** values a bottle passes as env (`secret:` entries, and `?`
-and `${VAR}` inputs) are in the agent's env in plain text. git-gate refuses
+**Not covered:** values a bottle passes as env (`secret:` entries, and
+`${VAR}` inputs) are in the agent's env in plain text. git-gate refuses
 the `secret:` ones in a push. Egress doesn't block them (see 3).
 
 See [secrets.md](../reference/secrets.md) for where each kind of secret is held.
@@ -282,7 +282,7 @@ bugs.
 | **Root inside a macos-container agent** | An agent with root in its VM can remove its in-guest firewall and spoof other agents. pf still keeps it off the Mac. See [Root inside a macos-container agent](#root-inside-a-macos-container-agent) below. |
 | **Malicious or backdoored agent image** | Runtime controls assume the image is trustworthy. Base images are digest-pinned. A supply-chain compromise upstream of that pin isn't detected. |
 | **Side channels** (timing, cache, Spectre-class) | Agents share physical hardware. Cross-agent side channels aren't prevented. |
-| **Unregistered or shapeless secrets** | gitleaks needs a shape or keyword. The held-secret scan only knows the bottle's registered values, of 8 characters or more. `?` and `${VAR}` inputs aren't registered. A secret the bottle wasn't given, with no known shape, passes. |
+| **Unregistered or shapeless secrets** | gitleaks needs a shape or keyword. The held-secret scan only knows the bottle's registered values, of 8 characters or more. `${VAR}` inputs aren't registered. A secret the bottle wasn't given, with no known shape, passes. |
 | **`passthrough: true` routes** | Unscanned tunnels: no DLP, canary check, credential stripping, git push block or SNI check. Anything the agent holds can go to that host, or to other names a server there answers for. |
 | **What an allowlisted upstream does** | Once a request passes the gateway, bot-bottle doesn't control what the upstream does with it. That includes DNS-over-HTTPS, or a forge API writing to repos. |
 | **Policy changes on open connections** | HTTPS policy is resolved once per `CONNECT` and reused for that connection. A change, such as an approval or a removed route, takes effect on the next connection, not on one already open. |

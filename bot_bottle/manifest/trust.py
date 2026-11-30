@@ -64,10 +64,7 @@ def grants(bottle: ManifestBottle) -> list[str]:
         if route.CredLabel:
             what += f", with credential {route.CredLabel!r}"
         elif route.TokenRef:
-            if route.TokenFromEnv:
-                what += f", with secret env {route.TokenRef}"
-            else:
-                what += f", with secrets file {route.TokenRef}"
+            what += f", with secrets file {route.TokenRef}"
         lines.append(f"reach   {route.Host:<30} {what}")
     for repo in bottle.git:
         read_only = repo.Key.read_only
@@ -86,9 +83,9 @@ def grants(bottle: ManifestBottle) -> list[str]:
     for where in bottle.git_create:
         lines.append(f"create  repos at {where}")
     for name, value in sorted(bottle.env.items()):
-        # Every kind but a literal (`secret_ref`): "?" asks, "${VAR}" reads
-        # the env, "secret:NAME" the secrets file; "secret:" marks a secret,
-        # the others are inputs.
+        # Every kind but a literal (`secret_ref`): "${VAR}" reads the env,
+        # "secret:NAME" the secrets file; "secret:" marks a secret, the
+        # others are inputs.
         source = secret_ref.source_label(value)
         if source:
             what = "secret" if secret_ref.is_secret(value) else "input"

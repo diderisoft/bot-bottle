@@ -92,8 +92,7 @@ def registration_tokens(plan: BottlePlan) -> dict[str, str]:
 
 def held_secret_values(plan: BottlePlan) -> dict[str, str]:
     """The secrets inside the bottle: its canary and its env values marked
-    secret (`secret:NAME`, `secret:?`, `secret:${VAR}`; a plain `?` or
-    `${VAR}` is an input, not held), excluding values shorter than
+    secret (`secret:NAME`; a plain `${VAR}` is an input, not held), excluding values shorter than
     `MIN_HELD_SECRET_LEN`."""
     held: dict[str, str] = {}
     if plan.egress_plan.canary and plan.egress_plan.canary_env:

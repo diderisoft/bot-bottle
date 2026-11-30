@@ -10,8 +10,7 @@ An agent's body is its system prompt; a bottle's body is documentation.
 
 Bottle frontmatter:
   extends:      <bottle-name> | [<bottle-name>, ...]
-  env:          { <NAME>: <value>, ... }   # literal, ?msg, ${VAR}, secret:NAME,
-                                           # secret:?msg, secret:${VAR}
+  env:          { <NAME>: <value>, ... }   # literal, ${VAR}, secret:NAME, @label
   git_gate:
     user:       { name: <str>, email: <str> }
     repos:      [ <forge>/<owner>/<repo>[:write], ... ] | { <name>: <entry>, ... }
@@ -28,7 +27,7 @@ An egress route (`manifest/egress.py`):
   passthrough: true                             # alone: not inspected
   methods: [GET, POST] | ["*"]                  # default GET, HEAD
   allow: [ { paths: [/prefix/, {exact: /x}, {regex: ...}], methods, headers } ]
-  auth: { type: bearer|token, value: secret:NAME | secret:${VAR} }
+  auth: { type: bearer|token, value: secret:NAME | @label }
         | { type: header, name: <header>, value: ... }
   git: { fetch: true }
   preserve_auth: <bool>
