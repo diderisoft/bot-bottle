@@ -422,6 +422,8 @@ Each entry keeps its value and its `created` and `rotated` times.
 
 ```yaml
 # ~/.bot-bottle/minter.yml
+hosts:
+  delos: <delos's node id>
 credentials:
   fly-token:
     source: vault:fly-token
@@ -429,7 +431,7 @@ credentials:
     why: Fly.io deploy token
   gh-token:
     source: secret:GH_PAT
-    allow_hosts: ["<a host's node id>"]
+    allow_hosts: [delos]
   deploy-aws:
     mint: aws_role
     settings:
@@ -451,15 +453,35 @@ egress:
       auth: {type: bearer, value: "@fly"}
 ```
 
-The policy says which credentials the minter issues and to whom. No command
-edits it yet.
+The policy says which credentials the minter issues and to whom. Edit it on
+the admin host with `bot-bottle minter`, or by hand:
+
+| Command | Does |
+|---|---|
+| `bot-bottle minter` | prints this host's node id, and which node it trusts as the minter |
+| `bot-bottle minter host add <name> <node-id>` | names one of the account's hosts. Run `bot-bottle minter` on that host for its node id. |
+| `bot-bottle minter host remove <name>` | forgets it, once no entry names it |
+| `bot-bottle minter add <label> --source vault:<l>` | a stored value (`secret:<NAME>` too). `--allow HOST` (repeat; default `*`), `--project-bottles`, `--agent-can-read`, `--why TEXT` |
+| `bot-bottle minter add <label> --mint aws_role --set role_arn=... --set access_key_id=vault:...` | a [minted credential](#minted-credentials) and its settings |
+| `bot-bottle minter edit <label> ...` | the same options; `--allow` replaces the list, `--unset KEY` drops a setting, `--no-project-bottles` |
+| `bot-bottle minter list` | the credentials and hosts, never a value |
+| `bot-bottle minter remove <label>` | drops it; its leases end at the next sweep |
+
+On one machine, the admin host is also where the bottles run: `bot-bottle vault
+init`, `bot-bottle vault add <label>`, `bot-bottle minter add <label> --source
+vault:<label>`, and a bottle names it `source: minter`. No host needs naming.
+
+A request from a node the minter doesn't know, one that isn't the admin host,
+named in `hosts` or named by node id in an entry, is refused before anything
+else: anyone can run an iroh node and dial the admin host.
 
 | Policy field | Means |
 |---|---|
 | label (the key) | kebab-case. A bottle's `source: minter` names it in `credential:`. |
 | `source` | a stored value, handed out as it is: `vault:<label>` reads the vault, `secret:<NAME>` the admin host's secrets file. |
 | `mint` | in place of `source`: made per bottle, `aws_role` or `gitea_deploy_key` ([minted credentials](#minted-credentials)). |
-| `allow_hosts` | the hosts it may go to, by iroh node id (the console's host page shows it). `"*"` is any. A single string is one. |
+| `hosts` (top level) | the account's other hosts, name to iroh node id |
+| `allow_hosts` | the hosts it may go to: names from `hosts`, node ids, or `"*"` for the admin host and every named host (never any other node). A single string is one. |
 | `settings` | a mint's settings; kept and reported |
 | `agent_can_read` | whether a bottle may set `agent_can_read` on it. A launch asking to read one the policy doesn't allow fails. |
 | `project_bottles` | `true` lets a project bottle (a repo's own) have it. Default `false`. |

@@ -1178,7 +1178,9 @@ request.
   move a host to a minter of its own.
 - **The admin host serves it.** Its console link's endpoint also accepts
   ALPN `bot-bottle/minter/1`, and answers each request as the asking host's
-  node id, which iroh authenticates. See [credentials](credentials.md#leases)
+  node id, which iroh authenticates. A node the policy doesn't know (not
+  named in `minter.yml`'s `hosts`) is refused. When `minter.yml` changes, the
+  admin host sends `minter_policy_report` again, with its `hosts`. See [credentials](credentials.md#leases)
   for the requests, leases and limits.
 - **An agent host asks it** on the same endpoint, while its console link is
   up. With none pinned yet, no console link, or the minter not answering in

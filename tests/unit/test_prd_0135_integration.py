@@ -56,7 +56,7 @@ class TestEndToEndVaultToProvider(TmpCase):
         root = _make_admin_root(tmp_path)
         vault_add("fly-token", "tok_abc123", root)
         add_entry("fly-token", "vault:fly-token", allow_hosts=["*"], root=root)
-        cred = issue_credential("fly-token", "some-host", root)
+        cred = issue_credential("fly-token", "some-host", root, own="some-host")
         assert cred.kind == KIND_TOKEN
         assert cred.values["token"] == "tok_abc123"
         assert cred.principal == "minter:fly-token"
@@ -69,7 +69,7 @@ class TestEndToEndVaultToProvider(TmpCase):
         vault_add("tok", "old_value", root)
         add_entry("tok", "vault:tok", allow_hosts=["*"], root=root)
         vault_rotate("tok", "new_value", root)
-        cred = issue_credential("tok", "h", root)
+        cred = issue_credential("tok", "h", root, own="h")
         assert cred.values["token"] == "new_value"
 
     def test_host_not_in_allow_hosts_cannot_issue(self) -> None:
@@ -82,14 +82,15 @@ class TestEndToEndVaultToProvider(TmpCase):
         with self.assertRaises(MinterNotAuthorized):
             issue_credential("tok", "other-host", root)
 
-    def test_wildcard_allow_hosts_works(self) -> None:
+    def test_wildcard_allows_the_admin_host(self) -> None:
         tmp_path = self.tmp_path
         from bot_bottle.admin_host import vault_add
         from bot_bottle.minter import add_entry, issue_credential
         root = _make_admin_root(tmp_path)
         vault_add("tok", "val", root)
         add_entry("tok", "vault:tok", allow_hosts=["*"], root=root)
-        cred = issue_credential("tok", "any-random-host", root)
+        # `*` is the minter's hosts: here the admin host itself.
+        cred = issue_credential("tok", "admin-node", root, own="admin-node")
         assert cred.values["token"] == "val"
 
     def test_multiple_credentials_independent(self) -> None:
@@ -101,8 +102,8 @@ class TestEndToEndVaultToProvider(TmpCase):
         vault_add("tok-b", "value-b", root)
         add_entry("tok-a", "vault:tok-a", allow_hosts=["*"], root=root)
         add_entry("tok-b", "vault:tok-b", allow_hosts=["*"], root=root)
-        assert issue_credential("tok-a", "h", root).values["token"] == "value-a"
-        assert issue_credential("tok-b", "h", root).values["token"] == "value-b"
+        assert issue_credential("tok-a", "h", root, own="h").values["token"] == "value-a"
+        assert issue_credential("tok-b", "h", root, own="h").values["token"] == "value-b"
 
 
 # ---------------------------------------------------------------------------

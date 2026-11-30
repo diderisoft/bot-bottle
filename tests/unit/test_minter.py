@@ -251,35 +251,45 @@ class TestResolveSource(TmpCase):
 
 
 # ---------------------------------------------------------------------------
-# _host_allowed (via issue_credential policy logic)
+# host_allowed: `*` is the minter's hosts, never any node
 # ---------------------------------------------------------------------------
+
+_OWN, _NAMED, _STRANGER = "a" * 64, "b" * 64, "c" * 64
 
 
 class TestHostAllowed(TmpCase):
-    def _make_entry(self, allow_hosts: list[str]):
-        from bot_bottle.minter import MinterPolicyEntry
-        return MinterPolicyEntry(label="tok", source="vault:tok",
-                                 allow_hosts=allow_hosts)
+    def _check(self, allow_hosts: list[str], node: str) -> bool:
+        from bot_bottle.minter import MinterPolicy, MinterPolicyEntry, host_allowed
+        entry = MinterPolicyEntry(label="tok", source="vault:tok", allow_hosts=allow_hosts)
+        policy = MinterPolicy(credentials={"tok": entry}, hosts={"delos": _NAMED})
+        return host_allowed(entry, node, policy, own=_OWN)
 
-    def test_wildcard_allows_any(self) -> None:
-        from bot_bottle.minter import _host_allowed
-        entry = self._make_entry(["*"])
-        assert _host_allowed(entry, "any-host") is True
+    def test_wildcard_is_this_host_and_the_named_ones(self) -> None:
+        assert self._check(["*"], _OWN) is True
+        assert self._check(["*"], _NAMED) is True
+        assert self._check(["*"], _STRANGER) is False
+        assert self._check(["*"], "") is False
 
-    def test_specific_allows_matching(self) -> None:
-        from bot_bottle.minter import _host_allowed
-        entry = self._make_entry(["my-host"])
-        assert _host_allowed(entry, "my-host") is True
-
-    def test_specific_blocks_other(self) -> None:
-        from bot_bottle.minter import _host_allowed
-        entry = self._make_entry(["my-host"])
-        assert _host_allowed(entry, "other-host") is False
+    def test_by_name_or_node_id(self) -> None:
+        assert self._check(["delos"], _NAMED) is True
+        assert self._check(["delos"], _OWN) is False
+        assert self._check([_STRANGER], _STRANGER) is True  # named outright
 
     def test_empty_allow_blocks_all(self) -> None:
-        from bot_bottle.minter import _host_allowed
-        entry = self._make_entry([])
-        assert _host_allowed(entry, "any") is False
+        assert self._check([], _OWN) is False
+
+    def test_hosts_read_write_and_are_checked(self) -> None:
+        from bot_bottle.minter import MinterError, load_policy, remove_host, set_host, add_entry
+        root = self.tmp_path
+        set_host("delos", _NAMED, root)
+        self.assertEqual({"delos": _NAMED}, load_policy(root).hosts)
+        with self.assertRaisesRegex(MinterError, "isn't an iroh node id"):
+            set_host("bad", "not-a-node", root)
+        add_entry("tok", "vault:tok", allow_hosts=["delos"], root=root)
+        with self.assertRaisesRegex(MinterError, "take it out of those first"):
+            remove_host("delos", root)
+        with self.assertRaisesRegex(MinterError, "no host named"):
+            remove_host("nope", root)
 
 
 # ---------------------------------------------------------------------------
@@ -301,8 +311,8 @@ class TestIssueCredential(TmpCase):
             "b": MinterPolicyEntry(label="b", source="secret:B", allow_hosts=["*"],
                                    agent_can_read=True),
         }), root)
-        self.assertFalse(issue_credential("a", "node", root).readable)
-        self.assertTrue(issue_credential("b", "node", root).readable)
+        self.assertFalse(issue_credential("a", "node", root, own="node").readable)
+        self.assertTrue(issue_credential("b", "node", root, own="node").readable)
 
     def test_missing_label_raises(self) -> None:
         tmp_path = self.tmp_path

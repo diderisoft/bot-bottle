@@ -28,7 +28,8 @@ from typing import Any
 from .contract import minter_link as link
 from .lib.db_store import MACHINE_SPECIFIC, DbStore
 from .lib.migrations import TableMigrations
-from .minter import MinterError, MinterNotAuthorized, authorize, issue_credential, load_policy
+from .minter import (MinterError, MinterNotAuthorized, authorize, host_allowed,
+                     issue_credential, load_policy)
 from .minter_mint import MINTS, mint, renews_in_place, revoke
 
 
@@ -149,9 +150,10 @@ class MinterService:
     def __init__(self, store: MinterLeaseStore, root: Path, *,
                  now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
                  monotonic: Callable[[], float] = time.monotonic,
-                 audit: Callable[..., None] | None = None) -> None:
+                 audit: Callable[..., None] | None = None, own: str = "") -> None:
         self._store = store
         self._root = root
+        self._own = own  # the admin host's own node id: always one of its hosts
         self._now = now
         self._limits = _Limiter(monotonic)
         self._audit: Callable[..., None] = audit or _no_audit
@@ -170,9 +172,17 @@ class MinterService:
             self._audit("minter.rate_limited", node=node, request=str(kind))
             return _error(request_id, link.RATE_LIMITED, "too many requests from this host",
                           retry_after=round(wait, 1))
-        reply = (self._obtain(node, msg) if kind == link.OBTAIN
-                 else self._renew(node, msg) if kind == link.RENEW
-                 else self._retire(node, msg))
+        if not load_policy(self._root).known(node, self._own):
+            # Anyone can run an iroh node and dial this one: only the
+            # account's hosts, named on the admin host, are answered.
+            self._audit("minter.unknown_host", node=node, request=str(kind))
+            reply = _error(None, link.DENIED, "this host isn't one of the minter's hosts: "
+                           "on the admin host, `bot-bottle minter host add <name> "
+                           f"{node or '<node-id>'}`")
+        else:
+            reply = (self._obtain(node, msg) if kind == link.OBTAIN
+                     else self._renew(node, msg) if kind == link.RENEW
+                     else self._retire(node, msg))
         if reply.get("type") == link.MINTER_ERROR:
             self._limits.take(node, "failure", link.FAILURES_PER_MINUTE,
                               link.FAILURES_PER_MINUTE)
@@ -182,7 +192,8 @@ class MinterService:
     def _issue(self, node: str, credential: str, project_bottle: bool, *, bottle: str,
                kind: object = None, public_key: str = "") -> tuple[Any, dict[str, str]]:
         """`credential` for `node`'s `bottle`, and what was made for it."""
-        entry = authorize(credential, node, self._root, project_bottle=project_bottle)
+        entry = authorize(credential, node, self._root, project_bottle=project_bottle,
+                          own=self._own)
         made_kind = MINTS.get(entry.mint, "token")
         if isinstance(kind, str) and kind and kind != made_kind:
             # The bottle routes it by the kind it names; another would go astray.
@@ -190,8 +201,8 @@ class MinterService:
                               f"the bottle says kind {kind}")
         if entry.mint:
             return mint(entry, self._root, bottle=bottle, public_key=public_key)
-        return issue_credential(credential, node, self._root,
-                                project_bottle=project_bottle), {}
+        return issue_credential(credential, node, self._root, project_bottle=project_bottle,
+                                own=self._own), {}
 
     def _obtain(self, node: str, msg: dict[str, Any]) -> dict[str, Any]:
         credential, bottle = msg.get("credential"), msg.get("bottle")
@@ -239,7 +250,7 @@ class MinterService:
         try:
             if renews_in_place(lease.made):  # a registered key stays; the policy still decides
                 entry = authorize(lease.credential, node, self._root,
-                                  project_bottle=lease.project_bottle)
+                                  project_bottle=lease.project_bottle, own=self._own)
                 from .credentials import LiveCredential  # pylint: disable=import-outside-toplevel
                 live = LiveCredential(MINTS[entry.mint], {}, None,
                                       f"{entry.mint}:{lease.made.get('repo', '')}")
@@ -286,8 +297,8 @@ class MinterService:
         ended = 0
         for lease in self._store.all():
             entry = policy.credentials.get(lease.credential)
-            allowed = entry is not None and (
-                "*" in entry.allow_hosts or lease.node in entry.allow_hosts) and (
+            allowed = entry is not None and host_allowed(
+                entry, lease.node, policy, self._own) and (
                 not lease.project_bottle or entry.project_bottles)
             if (lease.ends <= now or not allowed) and self._end(
                     lease, "expired" if allowed else "policy"):
@@ -331,7 +342,7 @@ def local_service() -> MinterService:
         if _service is None:
             from .paths import bot_bottle_root, host_db_path
             _service = MinterService(MinterLeaseStore(host_db_path()), bot_bottle_root(),
-                                     audit=_log_event)
+                                     audit=_log_event, own=this_host())
         return _service
 
 
