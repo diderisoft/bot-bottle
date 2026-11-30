@@ -1083,7 +1083,7 @@ The console ignores a push type it doesn't know.
 | `attention`, `activity`, `approval` -> `approval_answered`, `forge_connect_answer`, `add_repo_answer`, `create_repo_answer`, `launch_bottle_answer` | [Answering a card](#answering-a-card) |
 | `canary_fired`, `resolve_canary` | [Canaries](#canaries) |
 | `refresh_credentials` -> `credentials_refreshed`, `credential_status` -> `credentials_status` | [A running agent's credentials](#a-running-agents-credentials) |
-| `admin_host_announce`, `minter_policy_report` | [The admin host](#the-admin-host) |
+| `admin_host_announce`, `minter_policy_report`, `minter` -> `minter_noted` | [The admin host](#the-admin-host) |
 
 ### Answering a card
 
@@ -1139,7 +1139,7 @@ value.
 | Request | Reply | Does |
 |---|---|---|
 | `refresh_credentials` (`agent_id`) | `credentials_refreshed` | re-reads its [forwarded host login](#forwarded-host-logins) now and pushes it to the gateway |
-| `credential_status` (`agent_id`) | `credentials_status` | lists its [`credentials:` block](credentials.md) credentials: `label`, `kind`, `principal`, `expires_at`, `agent_can_read` |
+| `credential_status` (`agent_id`) | `credentials_status` | lists its [`credentials:` block](credentials.md) credentials: `label`, `kind`, `principal`, `expires_at`, `agent_can_read`, `source`, `renewal_failing` |
 
 An agent that isn't running on this host gets an `error` in place of the
 result.
@@ -1154,7 +1154,8 @@ On each connect the host says whether it's the admin host, with
 {"type": "admin_host_announce", "admin": true, "public_key": "<hex>"}
 {"type": "admin_host_announce", "admin": false}
 {"type": "minter_policy_report",
- "credentials": [{"label", "source", "settings", "allow_hosts", "agent_can_read"}]}
+ "credentials": [{"label", "source", "settings", "allow_hosts", "agent_can_read",
+                  "project_bottles"}]}
 ```
 
 - A host is the admin host while it holds the vault's age key.
@@ -1162,6 +1163,29 @@ On each connect the host says whether it's the admin host, with
   reported policy from a host that says `admin: false`.
 - The policy report never holds a value.
 - Both are pushes, with no `request_id` and no reply.
+
+#### The minter link
+
+Agent hosts ask the admin host's minter for `source: minter` credentials over
+iroh, host to host (ADR 0025, `minter_link.py`). The console never carries a
+request.
+
+- **Which node is the minter.** The console names it with `minter`
+  (`node_id`: its admin host's iroh node id), on each connect. The host pins
+  the first one in `~/.bot-bottle/minter_node`. A different node later is
+  refused (`minter_noted` with `pinned: false`) until someone on the host
+  accepts it with `bot-bottle minter trust <node-id>`. So a console can't
+  move a host to a minter of its own.
+- **The admin host serves it.** Its console link's endpoint also accepts
+  ALPN `bot-bottle/minter/1`, and answers each request as the asking host's
+  node id, which iroh authenticates. See [credentials](credentials.md#leases)
+  for the requests, leases and limits.
+- **An agent host asks it** on the same endpoint, while its console link is
+  up. With none pinned yet, no console link, or the minter not answering in
+  20 seconds, a launch needing a minter credential fails, saying which.
+- **A renewal that fails** is tried again after a minute, doubling to five.
+  `credential_status` gives its reason as `renewal_failing`, so the console
+  can show a bottle at risk of losing it.
 
 ### Library sync
 

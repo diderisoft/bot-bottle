@@ -35,6 +35,8 @@ if TYPE_CHECKING:
 
 # How often the renewer polls for near-expiry credentials.
 RENEW_CHECK_SECONDS = 60.0
+# A failed renewal is tried again after a minute, doubling to this.
+RETRY_MAX_SECONDS = 300.0
 # Renew at least this long before expiry.
 MIN_RENEW_BEFORE = timedelta(minutes=10)
 # Also renew if less than this fraction of original lifetime remains.
@@ -66,9 +68,21 @@ class _CredEntry:
     # Egress slot names for this credential's value. Maps each field name
     # (usually "token") to the EGRESS_TOKEN_N slots that carry it.
     slots: dict[str, tuple[str, ...]]
+    # Why its last renewal failed, "" once one succeeds: the console shows a
+    # bottle at risk of losing it (a minter that can't be reached, say).
+    failing: str = ""
+    failures: int = 0
+    retry_at: datetime | None = None
+
+    def failed(self, why: str, now: datetime) -> None:
+        """Note a failed renewal, and back off before the next."""
+        self.failing = why[:300]
+        self.failures += 1
+        delay = min(RENEW_CHECK_SECONDS * 2 ** (self.failures - 1), RETRY_MAX_SECONDS)
+        self.retry_at = now + timedelta(seconds=delay)
 
     def should_renew(self, now: datetime) -> bool:
-        if self.cred.expires_at is None:
+        if self.cred.expires_at is None or (self.retry_at and now < self.retry_at):
             return False
         before = _renew_before(self.issued_at, self.cred.expires_at)
         return self.cred.expires_at - now <= before
@@ -185,6 +199,7 @@ class CredentialRenewer:
                 "principal": ce.cred.principal,
                 "expires_at": ce.cred.expires_at.isoformat() if ce.cred.expires_at else None,
                 "agent_can_read": ce.label in entry.readable_labels,
+                "renewal_failing": ce.failing or None,
             })
         return out
 
@@ -203,6 +218,7 @@ class CredentialRenewer:
             try:
                 self._renew_one(entry, ce)
             except Exception as e:  # pylint: disable=broad-exception-caught  # one credential mustn't stop the rest
+                ce.failed(str(e) or type(e).__name__, now)
                 self._warn(entry, ce.label, f"renewal failed: {e}")
                 self._record(entry, "credential.renew_failed", label=ce.label,
                              cred_kind=ce.cred.kind, source=ce.provider.source, reason=str(e))
@@ -242,6 +258,7 @@ class CredentialRenewer:
                      expires_at=fresh.expires_at.isoformat() if fresh.expires_at else "")
         # Update the in-memory credential.
         ce.cred = fresh
+        ce.failing, ce.failures, ce.retry_at = "", 0, None
         ce.issued_at = self._clock()
 
     def _warn(self, entry: _BottleEntry, label: str, message: str) -> bool:
