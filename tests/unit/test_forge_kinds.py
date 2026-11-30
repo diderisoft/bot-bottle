@@ -143,7 +143,7 @@ class TestGitHubApi(unittest.TestCase):
 class TestGitHubDeployKeys(unittest.TestCase):
     def setUp(self) -> None:
         self.enterContext(mock.patch(
-            "bot_bottle.contrib.github.deploy_key_provisioner.generate_keypair",
+            "bot_bottle.deploy_key_provisioner.generate_keypair",
             return_value=(b"PRIVATE", "ssh-ed25519 AAAA pub")))
         self.provisioner = get_provisioner("github", "tok", "https://github.com")
 

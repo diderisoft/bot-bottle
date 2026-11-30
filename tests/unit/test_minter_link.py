@@ -91,7 +91,7 @@ class Unreachable(_Root):
         live = _MinterProvider().obtain("fly", "b1", {"credential": "fly"}, MappingSecrets({}))
         self.assertEqual(("t", "L"), (live.values["token"], live.retire_data["lease"]))
         self.assertEqual({"type": "obtain", "credential": "fly", "bottle": "b1",
-                          "project_bottle": False}, ask.call_args.args[0])
+                          "kind": "token", "project_bottle": False}, ask.call_args.args[0])
 
     def test_a_minter_that_cant_be_reached_fails_the_launch_saying_so(self) -> None:
         from bot_bottle.credentials import _MinterProvider  # pyright: ignore[reportPrivateUsage]
