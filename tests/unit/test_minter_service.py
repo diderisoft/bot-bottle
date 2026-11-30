@@ -12,7 +12,9 @@ from bot_bottle.minter import MinterPolicy, MinterPolicyEntry, save_policy
 from bot_bottle.minter_service import MinterLeaseStore, MinterService
 from tests.unit._tmp_case import TmpCase
 
-ME, OTHER = "node-me", "node-other"
+# The admin host's own node, another of the account's hosts, and a node
+# anyone could run.
+ME, OTHER, STRANGER = "a" * 64, "b" * 64, "c" * 64
 T0 = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
 
 
@@ -35,13 +37,13 @@ class _Minter(TmpCase):
         self.service = MinterService(
             MinterLeaseStore(self.tmp_path / "db" / "host.db"), self.root,
             now=lambda: self.now, monotonic=lambda: self.ticks,
-            audit=self.record)
+            audit=self.record, own=ME)
 
     def record(self, event: str, **fields: Any) -> None:
         self.events.append((event, fields))
 
     def policy(self, entries: dict[str, MinterPolicyEntry]) -> None:
-        save_policy(MinterPolicy(credentials=entries), self.root)
+        save_policy(MinterPolicy(credentials=entries, hosts={"other": OTHER}), self.root)
 
     def ask(self, node: str, **msg: Any) -> dict[str, Any]:
         return self.service.handle(node, {"request_id": "r", **msg})
@@ -74,6 +76,25 @@ class Obtain(_Minter):
     def test_a_request_it_doesnt_know(self) -> None:
         self.assertEqual(link.BAD_REQUEST, self.ask(ME, type="mint")["code"])
         self.assertEqual(link.BAD_REQUEST, self.ask(ME, type="obtain")["code"])
+
+
+class Hosts(_Minter):
+    def test_a_node_the_minter_doesnt_know_is_turned_away(self) -> None:
+        # `*` is the account's hosts, not any iroh node that dials in.
+        reply = self.obtain("gh", node=STRANGER)
+        self.assertEqual(link.DENIED, reply["code"])
+        self.assertIn(f"minter host add <name> {STRANGER}", reply["error"])
+        self.assertEqual("minter.unknown_host", self.events[-1][0])
+
+    def test_star_is_this_host_and_the_named_ones(self) -> None:
+        for node in (ME, OTHER):
+            self.assertEqual(link.OBTAINED, self.obtain("gh", node=node)["type"])
+
+    def test_a_host_by_name(self) -> None:
+        self.policy({"fly": MinterPolicyEntry(label="fly", source="secret:FLY",
+                                              allow_hosts=["other"])})
+        self.assertEqual(link.OBTAINED, self.obtain(node=OTHER)["type"])
+        self.assertEqual(link.DENIED, self.obtain(node=ME)["code"])
 
 
 class RenewAndRetire(_Minter):

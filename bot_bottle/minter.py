@@ -12,16 +12,20 @@ agent hosts. When an agent host requests a credential, the minter:
 
 Policy file format (~/.bot-bottle/minter.yml):
 
+  hosts:                          # the account's other hosts, by name (iroh node ids)
+    delos: <node id>
+    delphi: <node id>
+
   credentials:
     fly-token:
       source: vault:fly-token
-      allow_hosts: ["*"]          # "*" = any authenticated host
+      allow_hosts: ["*"]          # "*" = this host and every host named above
       agent_can_read: false
       why: "FlyIO deploy token"
 
     gh-token:
       source: secret:GH_PAT
-      allow_hosts: ["deploy-bot", "ci-runner"]
+      allow_hosts: ["delos"]      # by name, or a node id
       agent_can_read: false
 
 Each `source` is a short sigil, for a stored value handed out as it is:
@@ -55,6 +59,7 @@ if TYPE_CHECKING:
     from .credentials import LiveCredential
 
 _LABEL_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+_NODE_RE = re.compile(r"^[0-9a-z]{52,64}$")
 _VAULT_PREFIX = "vault:"
 _SECRET_PREFIX = "secret:"
 _POLICY_FILENAME = "minter.yml"
@@ -105,14 +110,24 @@ class MinterPolicyEntry:
 
 @dataclass
 class MinterPolicy:
-    """All credentials the minter can issue."""
+    """All credentials the minter can issue, and the hosts it knows by name
+    (`hosts`: name -> iroh node id). The admin host itself is always known."""
 
     credentials: dict[str, MinterPolicyEntry] = field(default_factory=dict)
+    hosts: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "credentials": {label: e.to_dict() for label, e in self.credentials.items()}
-        }
+        out: dict[str, Any] = {}
+        if self.hosts:
+            out["hosts"] = dict(self.hosts)
+        out["credentials"] = {label: e.to_dict() for label, e in self.credentials.items()}
+        return out
+
+    def known(self, node: str, own: str = "") -> bool:
+        """Whether `node` is one of the minter's hosts: the admin host
+        (`own`), one named in `hosts`, or one an entry names by node id."""
+        return bool(node) and (node == own or node in self.hosts.values() or any(
+            node in e.allow_hosts for e in self.credentials.values()))
 
 
 # ---------------------------------------------------------------------------
@@ -164,6 +179,22 @@ def _atomic_write(path: Path, text: str, *, mode: int) -> None:
         raise
 
 
+def _parse_hosts(raw: object) -> dict[str, str]:
+    if not raw:
+        return {}
+    if not isinstance(raw, dict):
+        raise MinterError("minter.yml: 'hosts' must map names to node ids")
+    hosts: dict[str, str] = {}
+    for name, node in raw.items():
+        if not isinstance(name, str) or not _LABEL_RE.match(name):
+            raise MinterError(f"minter.yml: host name {name!r} must be lowercase letters, "
+                              "digits and hyphens")
+        if not isinstance(node, str) or not _NODE_RE.match(node):
+            raise MinterError(f"minter.yml: host {name!r}: {node!r} isn't an iroh node id")
+        hosts[name] = node
+    return hosts
+
+
 def _parse_policy(raw: dict[str, Any]) -> MinterPolicy:
     creds_raw = raw.get("credentials") or {}
     if not isinstance(creds_raw, dict):
@@ -201,7 +232,7 @@ def _parse_policy(raw: dict[str, Any]) -> MinterPolicy:
             project_bottles=entry_raw.get("project_bottles") is True,
             mint=mint,
         )
-    return MinterPolicy(credentials=credentials)
+    return MinterPolicy(credentials=credentials, hosts=_parse_hosts(raw.get("hosts")))
 
 
 # ---------------------------------------------------------------------------
@@ -219,9 +250,12 @@ def add_entry(
     why: str = "",
     root: Path | None = None,
     overwrite: bool = False,
+    mint: str = "",
+    project_bottles: bool = False,
 ) -> None:
-    """Add or replace a credential entry in `minter.yml`. MinterError if the
-    label already exists and `overwrite` is False."""
+    """Add or replace a credential entry in `minter.yml`: a stored `source`,
+    or a `mint`. MinterError if the label already exists and `overwrite` is
+    False, or the entry isn't one the policy takes."""
     if root is None:
         from .paths import bot_bottle_root  # pylint: disable=import-outside-toplevel
         root = bot_bottle_root()
@@ -232,14 +266,41 @@ def add_entry(
     if label in policy.credentials and not overwrite:
         raise MinterError(
             f"credential {label!r} already in policy; set overwrite=True to replace it")
-    policy.credentials[label] = MinterPolicyEntry(
+    if source and not source.startswith((_VAULT_PREFIX, _SECRET_PREFIX)):
+        raise MinterError(f"source {source!r}: use 'vault:<label>' or 'secret:<NAME>'")
+    entry = MinterPolicyEntry(
         label=label,
         source=source,
         settings=dict(settings or {}),
         allow_hosts=list(allow_hosts or []),
         agent_can_read=agent_can_read,
         why=why,
+        project_bottles=project_bottles,
+        mint=mint,
     )
+    _parse_policy({"credentials": {label: entry.to_dict()}})  # as minter.yml would read it
+    policy.credentials[label] = entry
+    save_policy(policy, root)
+
+
+def set_host(name: str, node_id: str, root: Path) -> None:
+    """Name host `node_id` `name` in `minter.yml` (replacing that name)."""
+    policy = load_policy(root)
+    policy.hosts[name] = node_id
+    _parse_hosts(policy.hosts)  # says what's wrong with either
+    save_policy(policy, root)
+
+
+def remove_host(name: str, root: Path) -> None:
+    """Forget host `name`. MinterError if it isn't one, or an entry names it."""
+    policy = load_policy(root)
+    if name not in policy.hosts:
+        raise MinterError(f"no host named {name!r}")
+    using = sorted(label for label, e in policy.credentials.items() if name in e.allow_hosts)
+    if using:
+        raise MinterError(f"host {name!r} is in allow_hosts of {', '.join(using)}; "
+                          f"take it out of those first")
+    del policy.hosts[name]
     save_policy(policy, root)
 
 
@@ -296,12 +357,16 @@ def resolve_source(source: str, settings: dict[str, Any], root: Path) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _host_allowed(entry: MinterPolicyEntry, requesting_host: str) -> bool:
-    """True when `requesting_host` is permitted by `entry.allow_hosts`."""
+def host_allowed(entry: MinterPolicyEntry, node: str, policy: MinterPolicy,
+                 own: str = "") -> bool:
+    """Whether `entry.allow_hosts` lets host `node` have it: `*` is any of
+    the minter's hosts (`policy.known`), a name is that host in
+    `policy.hosts`, anything else a node id. An unknown node never matches
+    `*`: an iroh node anyone can run isn't one of the account's hosts."""
     for pattern in entry.allow_hosts:
-        if pattern == "*":
+        if pattern == "*" and policy.known(node, own):
             return True
-        if pattern == requesting_host:
+        if node and (pattern == node or policy.hosts.get(pattern) == node):
             return True
     return False
 
@@ -312,7 +377,7 @@ def _host_allowed(entry: MinterPolicyEntry, requesting_host: str) -> bool:
 
 
 def authorize(label: str, requesting_host: str, root: Path, *,
-              project_bottle: bool = False) -> MinterPolicyEntry:
+              project_bottle: bool = False, own: str = "") -> MinterPolicyEntry:
     """`label`'s policy entry, if `requesting_host` may have it (for a project
     bottle when `project_bottle`).
 
@@ -321,10 +386,11 @@ def authorize(label: str, requesting_host: str, root: Path, *,
       MinterNotAuthorized — host not in allow_hosts, or a project bottle the
                             entry doesn't allow
     """
-    entry = load_policy(root).credentials.get(label)
+    policy = load_policy(root)
+    entry = policy.credentials.get(label)
     if entry is None:
         raise MinterError(f"credential {label!r} is not in the minter policy")
-    if not _host_allowed(entry, requesting_host):
+    if not host_allowed(entry, requesting_host, policy, own):
         raise MinterNotAuthorized(
             f"host {requesting_host!r} is not authorised to receive credential {label!r}")
     if project_bottle and not entry.project_bottles:
@@ -340,9 +406,10 @@ def issue_credential(
     root: Path | None = None,
     *,
     project_bottle: bool = False,
+    own: str = "",
 ) -> LiveCredential:
     """Issue the stored credential named `label` to `requesting_host`, as
-    `authorize` allows. A `mint:` entry is made per bottle by the minter's
+    `authorize` allows (`own`: the admin host's node id). A `mint:` entry is made per bottle by the minter's
     service instead (`minter_mint.mint`): MinterError here."""
     if root is None:
         from .paths import bot_bottle_root  # pylint: disable=import-outside-toplevel
@@ -350,7 +417,7 @@ def issue_credential(
 
     from .credentials import LiveCredential, KIND_TOKEN  # pylint: disable=import-outside-toplevel
 
-    entry = authorize(label, requesting_host, root, project_bottle=project_bottle)
+    entry = authorize(label, requesting_host, root, project_bottle=project_bottle, own=own)
     if entry.mint:
         raise MinterError(f"credential {label!r} is minted per bottle ({entry.mint}); "
                           f"ask the minter's service for it")
@@ -402,9 +469,12 @@ __all__ = [
     "add_entry",
     "authorize",
     "delete_entry",
+    "host_allowed",
     "issue_credential",
     "load_policy",
     "policy_report",
+    "remove_host",
     "resolve_source",
     "save_policy",
+    "set_host",
 ]

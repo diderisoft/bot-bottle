@@ -15,7 +15,7 @@ from bot_bottle.minter import MinterError, MinterPolicy, MinterPolicyEntry, load
 from bot_bottle.minter_service import MinterLeaseStore, MinterService
 from tests.unit._tmp_case import TmpCase
 
-ME = "node-me"
+ME = "a" * 64  # the admin host's own node
 T0 = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
 PUB = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample host"
 
@@ -41,7 +41,7 @@ class _Minter(TmpCase):
                     self.root)
         self.now = T0
         self.service = MinterService(MinterLeaseStore(self.tmp_path / "db" / "host.db"),
-                                     self.root, now=lambda: self.now)
+                                     self.root, now=lambda: self.now, own=ME)
         self.sts = self.enterContext(mock.patch("bot_bottle.aws_sts.assume_role", return_value={
             "access_key_id": "ASIATEMP", "secret_access_key": "temp-secret",
             "session_token": "temp-session", "expires_at": T0 + timedelta(hours=1)}))
