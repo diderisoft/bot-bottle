@@ -102,7 +102,7 @@ and git-gate repos use it as an `@label` Reference
 
 Where a Credential comes from, set by its `source:`: `host` (with a `type`:
 `secret`, `login` or `file`) or `minter`. `aws_role` and `gitea_deploy_key`
-are named directly until they move to the minter.
+named directly are deprecated: the minter makes them (`mint:`).
 A file under `~/.bot-bottle/contrib/` can add one. Some are host only, since
 they spend something personal to the host
 ([credentials.md](credentials.md#host-credentials)).
@@ -149,9 +149,10 @@ or git-gate uses the real value. `@@` starts a literal `@`
 
 ## Minter
 
-The service on the Admin Host that issues Vault and secrets-file values to
-`source: minter` credentials, under the policy in `~/.bot-bottle/minter.yml`
-([credentials.md](credentials.md#the-minter)).
+The service on the Admin Host that issues `source: minter` credentials to the
+account's hosts, as leases, under the policy in `~/.bot-bottle/minter.yml`:
+stored Vault and secrets-file values, and credentials it mints per bottle (AWS
+roles, deploy keys) ([credentials.md](credentials.md#the-minter)).
 
 ## Orchestrator
 

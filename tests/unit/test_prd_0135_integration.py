@@ -278,7 +278,7 @@ class TestPolicyReportShape(TmpCase):
         assert len(report) == 1
         entry = report[0]
         assert set(entry.keys()) == {"label", "source", "settings", "allow_hosts", "agent_can_read",
-                                     "project_bottles"}
+                                     "project_bottles", "mint"}
         assert "token" not in entry
         assert "value" not in entry
 

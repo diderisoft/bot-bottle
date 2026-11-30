@@ -66,6 +66,24 @@ def _warn_old_source(bottle: str, label: str, old: str, new: Mapping[str, object
          f"`bot-bottle bottles migrate {bottle}` rewrites it")
 
 
+# Made on the agent host, deprecated in 0.1.26 for the minter's `mint:`
+# (ADR 0025): each still works, with a warning, for one release.
+MADE_ON_HOST = frozenset({"aws_role", "gitea_deploy_key"})
+
+
+def _warn_made_on_host(bottle: str, label: str, source: str) -> None:
+    """Once per bottle and credential: say where it moves."""
+    if (bottle, label) in _WARNED_OLD:
+        return
+    _WARNED_OLD.add((bottle, label))
+    from ..lib.log import warn  # pylint: disable=import-outside-toplevel
+    warn(f"bottle '{bottle}' credentials.{label}: source '{source}' made on this host is "
+         f"deprecated and stops working in the next release: put it in the admin host's "
+         f"minter.yml as `mint: {source}`, and name it here as "
+         f"`{{source: minter, credential: <its label>, kind: "
+         f"{_IMPLIED_KINDS[source]}}}`")
+
+
 def current_form(entry: Mapping[str, object]) -> dict[str, object]:
     """A credential entry written with an old source name, in the current form
     (`source: host` with its `type`, or `source: minter`); any other as it is."""
@@ -192,6 +210,8 @@ class ManifestCredential:
             d = current_form(d)
             _warn_old_source(bottle, label, source_raw, d)
         source, origin, d = _provider_form(ctx, d)
+        if source in MADE_ON_HOST:
+            _warn_made_on_host(bottle, label, source)
 
         provider = reg.get(source)
         if provider is None:

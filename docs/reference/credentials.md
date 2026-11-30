@@ -142,25 +142,47 @@ Per host, the minter answers at most 60 requests a minute (a burst of 20) and
 `rate_limited`, with how long to wait. The protocol is
 `contract/minter_link.py`.
 
-## Made on the host, for now
+## Minted credentials
 
-Two sources make a new credential per bottle on the host itself. They move to
-the minter's policy next (ADR 0025), and are named directly until then:
+The minter can make a credential per bottle, rather than hand out a stored
+value: a policy entry says `mint:` in place of `source:` (see
+[the minter](#the-minter)). The bottle names it as any minter credential, with
+the `kind` it makes:
 
-| Source | Kinds | Settings | Project bottles | Lifetime |
-|---|---|---|---|---|
-| `aws_role` | `aws` | `role_arn` (required), `base`, `session_name`, `duration_seconds`, `external_id`, `region` | allowed | `duration_seconds`, renewed |
-| `gitea_deploy_key` | `ssh-key` | `api_url`, `token`, `repo` (all required), `read_only` (default `true`) | allowed | until teardown, then revoked |
+```yaml
+credentials:
+  aws:  {source: minter, credential: deploy-aws, kind: aws}
+  repo: {source: minter, credential: repo-key, kind: ssh-key}
+```
 
-- `aws_role` calls STS `AssumeRole`, signed with the stdlib. `base: "@label"`
-  names the `aws` credential to call as, at launch and at each renewal. A
-  named base that's missing fails. With no `base`, `AWS_ACCESS_KEY_ID` and
-  `AWS_SECRET_ACCESS_KEY` from the host controller's environment are used.
-  Defaults: `session_name` is the label with `-` as `_`, `duration_seconds`
-  is 3600, and `region` is `us-east-1`.
-- `gitea_deploy_key` makes an ed25519 key pair and registers the public half
-  on `repo`, titled `bot-bottle:<bottle>:<label>`. Teardown deletes it.
-  `token` is a Gitea token, usually `@label`.
+| `mint` | Kind | Settings | Made |
+|---|---|---|---|
+| `aws_role` | `aws` | `role_arn` (required); `access_key_id`, `secret_access_key` (required) and `session_token`, each `vault:<label>` or `secret:<NAME>`; `session_name`, `duration_seconds`, `external_id`, `region` | STS `AssumeRole` into `role_arn`, as the base keys the minter holds. Made again at each renewal; the keys run out on their own. |
+| `gitea_deploy_key` | `ssh-key` | `repo`, `api_url`, `token` (a `vault:` or `secret:` reference; all required); `read_only` (default `true`) | the agent host makes an ed25519 key pair and sends only its public half. The minter registers it on `repo`, titled `bot-bottle:<bottle>:<label>`, and deletes it when the lease ends. |
+
+- The bottle's `kind` must be what the minter makes: another fails, as the
+  bottle would route it wrongly.
+- Defaults: `session_name` is the label with `-` as `_`, `duration_seconds` is
+  3600, and `region` is `us-east-1`.
+- A deploy key's private half never leaves the agent host. Renewing extends
+  its lease and leaves the key as it is.
+- A key the minter couldn't delete stays on its lease, run out, and the next
+  sweep tries again.
+
+### Made on the agent host (deprecated)
+
+Before 0.1.26 a bottle named these directly, and the agent host made them.
+They still work, with a warning, for one release:
+
+| Source | Kinds | Settings | Lifetime |
+|---|---|---|---|
+| `aws_role` | `aws` | `role_arn` (required), `base`, `session_name`, `duration_seconds`, `external_id`, `region` | `duration_seconds`, renewed |
+| `gitea_deploy_key` | `ssh-key` | `api_url`, `token`, `repo` (all required), `read_only` (default `true`) | until teardown, then revoked |
+
+`base: "@label"` names the `aws` credential to call STS as. A named base that's
+missing fails. With no `base`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
+from the host controller's environment are used. To move one, put it in the
+admin host's `minter.yml` as `mint:` and name it `source: minter`.
 
 ## Old source names
 
@@ -407,7 +429,14 @@ credentials:
     why: Fly.io deploy token
   gh-token:
     source: secret:GH_PAT
-    allow_hosts: ["<this host's node id>"]
+    allow_hosts: ["<a host's node id>"]
+  deploy-aws:
+    mint: aws_role
+    settings:
+      role_arn: arn:aws:iam::123456789012:role/deploy
+      access_key_id: vault:aws-id
+      secret_access_key: vault:aws-secret
+    allow_hosts: ["*"]
 ```
 
 ```yaml
@@ -428,19 +457,18 @@ edits it yet.
 | Policy field | Means |
 |---|---|
 | label (the key) | kebab-case. A bottle's `source: minter` names it in `credential:`. |
-| `source` | `vault:<label>` reads the vault. `secret:<NAME>` reads the host secrets file. |
+| `source` | a stored value, handed out as it is: `vault:<label>` reads the vault, `secret:<NAME>` the admin host's secrets file. |
+| `mint` | in place of `source`: made per bottle, `aws_role` or `gitea_deploy_key` ([minted credentials](#minted-credentials)). |
 | `allow_hosts` | the hosts it may go to, by iroh node id (the console's host page shows it). `"*"` is any. A single string is one. |
-| `settings` | kept and reported |
+| `settings` | a mint's settings; kept and reported |
 | `agent_can_read` | whether a bottle may set `agent_can_read` on it. A launch asking to read one the policy doesn't allow fails. |
 | `project_bottles` | `true` lets a project bottle (a repo's own) have it. Default `false`. |
 | `why` | a note for people |
 
-A minter credential is obtained on this host by reading the policy, checking
-`allow_hosts` against this host's node id, then reading the source. The
-bottle is on this host, so this host is the one asking. A host without a node
-id (no `remote` extra) matches only `"*"`. The result is a `token` with no
-expiry and principal `minter:<label>`. On any other host the launch fails,
-saying this host isn't the admin host.
+A request is checked against the policy as it stands: `allow_hosts` against
+the asking host's node id (iroh authenticates it), and `project_bottles`. A
+stored value is a `token` with principal `minter:<label>`. A host without a
+node id (no `remote` extra) matches only `"*"`.
 
 ### What the console sees
 
@@ -449,16 +477,16 @@ On every connection to the console the host controller announces its role.
 | Message | Sent | Carries |
 |---|---|---|
 | `admin_host_announce` | always | `admin: true` and the public key, or `admin: false` |
-| `minter_policy_report` | on the admin host | each entry's label, source, settings, `allow_hosts` and `agent_can_read`, never a value |
+| `minter_policy_report` | on the admin host | each entry's label, source (`mint:<what>` for a minted one), `mint`, settings, `allow_hosts`, `agent_can_read` and `project_bottles`, never a value |
 
 The console marks the host as the admin host, or clears the role and its
 reported policy from a host that no longer is one.
 
 ## Limits
 
-- **The vault is local.** Only bottles on the admin host can use
-  `source: minter`, so `allow_hosts` only ever sees the admin host's own node
-  id. No host can ask another host's minter yet.
+- **The minter is one host.** While the admin host is down or unreachable, no
+  bottle can obtain a minter credential, and running bottles' renewals fail
+  until their leases run out.
 - **Readable credentials are in the orchestrator's memory only.** An
   orchestrator restart loses them until the next renewal, or a host
   controller restart, gives them again.

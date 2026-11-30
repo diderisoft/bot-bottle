@@ -12,7 +12,7 @@ import urllib.request
 
 from ...deploy_key_provisioner import (
     DeployKeyCollisionError, DeployKeyProvisioner, ForgeTokenRefusedError,
-    generate_keypair, read_error_body, split_owner_repo,
+    read_error_body, split_owner_repo,
 )
 
 # Bounds Gitea calls so a hung Gitea can't stall a launch.
@@ -26,12 +26,10 @@ class GiteaDeployKeyProvisioner(DeployKeyProvisioner):
         self._token = token
         self._api_url = api_url.rstrip("/")
 
-    def create(self, owner_repo: str, title: str, *,
-               read_only: bool = False) -> tuple[str, bytes]:
-        """Generate an ed25519 keypair, register the public half as a deploy
-        key (writable unless `read_only`; git-gate pushes with it), and return
-        `(key_id, private_key_bytes)`."""
-        private_key, public_key = generate_keypair()
+    def register(self, owner_repo: str, title: str, public_key: str, *,
+                 read_only: bool = False) -> str:
+        """Register `public_key` as a deploy key (writable unless `read_only`;
+        git-gate pushes with it); its key id."""
         owner, repo = split_owner_repo(owner_repo)
         url = f"{self._api_url}/api/v1/repos/{owner}/{repo}/keys"
         payload = json.dumps({
@@ -69,7 +67,7 @@ class GiteaDeployKeyProvisioner(DeployKeyProvisioner):
                 f"failed to create deploy key for {owner_repo}: {exc.reason}"
             ) from exc
 
-        return str(body["id"]), private_key
+        return str(body["id"])
 
     def _refused(self, code: int) -> str:
         return (f"{self._api_url} refused this host's Gitea token (HTTP {code}): it was "

@@ -24,10 +24,24 @@ Policy file format (~/.bot-bottle/minter.yml):
       allow_hosts: ["deploy-bot", "ci-runner"]
       agent_can_read: false
 
-Each `source` is a short sigil:
+Each `source` is a short sigil, for a stored value handed out as it is:
   vault:<label>   — from the admin vault (requires cryptography; admin host only)
   secret:<NAME>   — from the host secrets file
-  (future)        — additional providers possible
+
+Or an entry says `mint:` in place of `source:`, for a credential the minter
+makes per bottle (`minter_mint.py`):
+
+    deploy-aws:
+      mint: aws_role
+      settings: {role_arn: "arn:aws:iam::123456789012:role/deploy",
+                 access_key_id: "vault:aws-id", secret_access_key: "vault:aws-secret"}
+      allow_hosts: ["*"]
+
+    repo-key:
+      mint: gitea_deploy_key
+      settings: {repo: owner/repo, api_url: "https://gitea.example",
+                 token: "vault:gitea-admin", read_only: true}
+      allow_hosts: ["*"]
 """
 
 from __future__ import annotations
@@ -71,13 +85,15 @@ class MinterPolicyEntry:
     why: str = ""
     # Whether a project bottle (a repo's own) may be issued it. Default no.
     project_bottles: bool = False
+    # What the minter makes per bottle (`minter_mint.MINTS`), in place of a
+    # stored `source`; "" for a stored value.
+    mint: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        out: dict[str, Any] = {
-            "source": self.source,
-            "allow_hosts": list(self.allow_hosts),
-            "agent_can_read": self.agent_can_read,
-        }
+        out: dict[str, Any] = (
+            {"mint": self.mint} if self.mint else {"source": self.source})
+        out["allow_hosts"] = list(self.allow_hosts)
+        out["agent_can_read"] = self.agent_can_read
         if self.project_bottles:
             out["project_bottles"] = True
         if self.settings:
@@ -160,9 +176,16 @@ def _parse_policy(raw: dict[str, Any]) -> MinterPolicy:
                 "digits and hyphens")
         if not isinstance(entry_raw, dict):
             raise MinterError(f"minter.yml: credential {label!r} must be a mapping")
-        source = str(entry_raw.get("source", ""))
-        if not source:
-            raise MinterError(f"minter.yml: credential {label!r} requires 'source'")
+        source = str(entry_raw.get("source", "") or "")
+        mint = str(entry_raw.get("mint", "") or "")
+        if bool(source) == bool(mint):
+            raise MinterError(f"minter.yml: credential {label!r} needs 'source' (a stored "
+                              f"value) or 'mint' (made per bottle), not both")
+        if mint:
+            from .minter_mint import MINTS  # pylint: disable=import-outside-toplevel
+            if mint not in MINTS:
+                raise MinterError(f"minter.yml: credential {label!r}: unknown mint {mint!r}; "
+                                  f"one of {', '.join(sorted(MINTS))}")
         allow_raw = entry_raw.get("allow_hosts") or []
         if isinstance(allow_raw, str):
             allow_raw = [allow_raw]
@@ -176,6 +199,7 @@ def _parse_policy(raw: dict[str, Any]) -> MinterPolicy:
             agent_can_read=bool(entry_raw.get("agent_can_read", False)),
             why=str(entry_raw.get("why", "")),
             project_bottles=entry_raw.get("project_bottles") is True,
+            mint=mint,
         )
     return MinterPolicy(credentials=credentials)
 
@@ -287,32 +311,19 @@ def _host_allowed(entry: MinterPolicyEntry, requesting_host: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def issue_credential(
-    label: str,
-    requesting_host: str,
-    root: Path | None = None,
-    *,
-    project_bottle: bool = False,
-) -> LiveCredential:
-    """Issue the credential named `label` to `requesting_host`, for a project
-    bottle (a repo's own) when `project_bottle`.
+def authorize(label: str, requesting_host: str, root: Path, *,
+              project_bottle: bool = False) -> MinterPolicyEntry:
+    """`label`'s policy entry, if `requesting_host` may have it (for a project
+    bottle when `project_bottle`).
 
     Raises:
-      MinterError         — label not in policy, or source resolution fails
+      MinterError         — label not in policy
       MinterNotAuthorized — host not in allow_hosts, or a project bottle the
                             entry doesn't allow
     """
-    if root is None:
-        from .paths import bot_bottle_root  # pylint: disable=import-outside-toplevel
-        root = bot_bottle_root()
-
-    from .credentials import LiveCredential, KIND_TOKEN  # pylint: disable=import-outside-toplevel
-
-    policy = load_policy(root)
-    entry = policy.credentials.get(label)
+    entry = load_policy(root).credentials.get(label)
     if entry is None:
         raise MinterError(f"credential {label!r} is not in the minter policy")
-
     if not _host_allowed(entry, requesting_host):
         raise MinterNotAuthorized(
             f"host {requesting_host!r} is not authorised to receive credential {label!r}")
@@ -320,7 +331,29 @@ def issue_credential(
         raise MinterNotAuthorized(
             f"credential {label!r} isn't for project bottles "
             f"(its policy entry hasn't project_bottles: true)")
+    return entry
 
+
+def issue_credential(
+    label: str,
+    requesting_host: str,
+    root: Path | None = None,
+    *,
+    project_bottle: bool = False,
+) -> LiveCredential:
+    """Issue the stored credential named `label` to `requesting_host`, as
+    `authorize` allows. A `mint:` entry is made per bottle by the minter's
+    service instead (`minter_mint.mint`): MinterError here."""
+    if root is None:
+        from .paths import bot_bottle_root  # pylint: disable=import-outside-toplevel
+        root = bot_bottle_root()
+
+    from .credentials import LiveCredential, KIND_TOKEN  # pylint: disable=import-outside-toplevel
+
+    entry = authorize(label, requesting_host, root, project_bottle=project_bottle)
+    if entry.mint:
+        raise MinterError(f"credential {label!r} is minted per bottle ({entry.mint}); "
+                          f"ask the minter's service for it")
     value = resolve_source(entry.source, entry.settings, root)
     return LiveCredential(
         kind=KIND_TOKEN,
@@ -349,7 +382,10 @@ def policy_report(policy: MinterPolicy | None = None,
     for label, entry in sorted(policy.credentials.items()):
         out.append({
             "label": label,
-            "source": entry.source,
+            # A minted entry as `mint:<what>`, so a console that knows only
+            # `source` still lists it.
+            "source": entry.source or f"mint:{entry.mint}",
+            "mint": entry.mint,
             "settings": dict(entry.settings),
             "allow_hosts": list(entry.allow_hosts),
             "agent_can_read": entry.agent_can_read,
@@ -364,6 +400,7 @@ __all__ = [
     "MinterPolicy",
     "MinterPolicyEntry",
     "add_entry",
+    "authorize",
     "delete_entry",
     "issue_credential",
     "load_policy",

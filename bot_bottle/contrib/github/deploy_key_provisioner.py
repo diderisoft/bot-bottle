@@ -12,7 +12,7 @@ import urllib.request
 
 from ...deploy_key_provisioner import (
     DeployKeyCollisionError, DeployKeyProvisioner, DeployKeysDisabledError,
-    generate_keypair, read_error_body, split_owner_repo,
+    read_error_body, split_owner_repo,
 )
 from .forge_api import api_base, headers
 
@@ -27,11 +27,10 @@ class GitHubDeployKeyProvisioner(DeployKeyProvisioner):
         self._token = token
         self._api = api_base(api_url)
 
-    def create(self, owner_repo: str, title: str, *,
-               read_only: bool = False) -> tuple[str, bytes]:
-        """Generate an ed25519 keypair, register the public half as a deploy
-        key (writable unless `read_only`), and return `(key_id, private_key)`."""
-        private_key, public_key = generate_keypair()
+    def register(self, owner_repo: str, title: str, public_key: str, *,
+                 read_only: bool = False) -> str:
+        """Register `public_key` as a deploy key (writable unless `read_only`);
+        its key id."""
         owner, repo = split_owner_repo(owner_repo)
         req = urllib.request.Request(
             f"{self._api}/repos/{owner}/{repo}/keys",
@@ -62,7 +61,7 @@ class GitHubDeployKeyProvisioner(DeployKeyProvisioner):
         except urllib.error.URLError as exc:
             raise RuntimeError(
                 f"failed to create deploy key for {owner_repo}: {exc.reason}") from exc
-        return str(body["id"]), private_key
+        return str(body["id"])
 
     def delete(self, owner_repo: str, key_id: str) -> None:
         """Delete the deploy key; 404 is success. Other errors raise

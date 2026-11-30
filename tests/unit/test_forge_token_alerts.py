@@ -130,7 +130,7 @@ class TestGiteaRefusal(unittest.TestCase):
                          lambda: self.prov.delete("o/r", "7")):
                 with self.subTest(code=code), \
                         mock.patch("urllib.request.urlopen", side_effect=_http(code)), \
-                        mock.patch("bot_bottle.contrib.gitea.deploy_key_provisioner."
+                        mock.patch("bot_bottle.deploy_key_provisioner."
                                    "generate_keypair", return_value=(b"k", "ssh-ed25519 K")), \
                         self.assertRaises(ForgeTokenRefusedError) as ctx:
                     call()

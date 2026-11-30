@@ -28,7 +28,8 @@ from typing import Any
 from .contract import minter_link as link
 from .lib.db_store import MACHINE_SPECIFIC, DbStore
 from .lib.migrations import TableMigrations
-from .minter import MinterError, MinterNotAuthorized, issue_credential, load_policy
+from .minter import MinterError, MinterNotAuthorized, authorize, issue_credential, load_policy
+from .minter_mint import MINTS, mint, renews_in_place, revoke
 
 
 @dataclass(frozen=True)
@@ -178,8 +179,19 @@ class MinterService:
         reply["request_id"] = request_id
         return reply
 
-    def _issue(self, node: str, credential: str, project_bottle: bool) -> Any:
-        return issue_credential(credential, node, self._root, project_bottle=project_bottle)
+    def _issue(self, node: str, credential: str, project_bottle: bool, *, bottle: str,
+               kind: object = None, public_key: str = "") -> tuple[Any, dict[str, str]]:
+        """`credential` for `node`'s `bottle`, and what was made for it."""
+        entry = authorize(credential, node, self._root, project_bottle=project_bottle)
+        made_kind = MINTS.get(entry.mint, "token")
+        if isinstance(kind, str) and kind and kind != made_kind:
+            # The bottle routes it by the kind it names; another would go astray.
+            raise MinterError(f"credential {credential!r} is a {made_kind} credential; "
+                              f"the bottle says kind {kind}")
+        if entry.mint:
+            return mint(entry, self._root, bottle=bottle, public_key=public_key)
+        return issue_credential(credential, node, self._root,
+                                project_bottle=project_bottle), {}
 
     def _obtain(self, node: str, msg: dict[str, Any]) -> dict[str, Any]:
         credential, bottle = msg.get("credential"), msg.get("bottle")
@@ -190,8 +202,11 @@ class MinterService:
             return _error(None, link.RATE_LIMITED,
                           f"this host holds {link.MAX_LIVE_LEASES} leases already",
                           retry_after=float(link.LEASE_SECONDS))
+        public_key = msg.get("public_key")
         try:
-            live = self._issue(node, credential, project_bottle)
+            live, made = self._issue(
+                node, credential, project_bottle, bottle=bottle, kind=msg.get("kind"),
+                public_key=public_key if isinstance(public_key, str) else "")
         except MinterNotAuthorized as e:
             self._audit("minter.denied", node=node, credential=credential, bottle=bottle)
             return _error(None, link.DENIED, str(e))
@@ -200,7 +215,7 @@ class MinterService:
             return _error(None, code, str(e))
         lease = Lease(lease_id=secrets.token_hex(16), node=node, bottle=bottle,
                       credential=credential, project_bottle=project_bottle,
-                      ends=self._now() + timedelta(seconds=link.LEASE_SECONDS), made={})
+                      ends=self._now() + timedelta(seconds=link.LEASE_SECONDS), made=made)
         self._store.put(lease)
         self._audit("minter.issued", node=node, credential=credential, bottle=bottle,
                     lease=lease.lease_id)
@@ -222,7 +237,15 @@ class MinterService:
             self._end(lease, "expired")
             return _error(None, link.UNKNOWN, "the lease ran out; obtain it again")
         try:
-            live = self._issue(node, lease.credential, lease.project_bottle)
+            if renews_in_place(lease.made):  # a registered key stays; the policy still decides
+                entry = authorize(lease.credential, node, self._root,
+                                  project_bottle=lease.project_bottle)
+                from .credentials import LiveCredential  # pylint: disable=import-outside-toplevel
+                live = LiveCredential(MINTS[entry.mint], {}, None,
+                                      f"{entry.mint}:{lease.made.get('repo', '')}")
+            else:
+                live, _ = self._issue(node, lease.credential, lease.project_bottle,
+                                      bottle=lease.bottle)
         except MinterNotAuthorized as e:
             self._end(lease, "denied")
             return _error(None, link.DENIED, str(e))
@@ -240,11 +263,20 @@ class MinterService:
         self._end(lease, "retired")
         return {"type": link.RETIRED}
 
-    def _end(self, lease: Lease, why: str) -> None:
-        """Retire `lease`: revoke what it made, and forget it."""
+    def _end(self, lease: Lease, why: str) -> bool:
+        """Retire `lease`: revoke what it made, and forget it. When revoking
+        fails, the lease is kept, run out, for the sweep to try again."""
+        try:
+            revoke(lease.made, self._root)
+        except Exception as e:  # pylint: disable=broad-exception-caught  # tried again
+            self._store.put(dataclasses.replace(lease, ends=min(lease.ends, self._now())))
+            self._audit("minter.revoke_failed", node=lease.node, credential=lease.credential,
+                        bottle=lease.bottle, lease=lease.lease_id, reason=str(e)[:300])
+            return False
         self._store.delete(lease.lease_id)
         self._audit("minter.retired", node=lease.node, credential=lease.credential,
                     bottle=lease.bottle, lease=lease.lease_id, reason=why)
+        return True
 
     def sweep(self) -> int:
         """Retire leases that ran out or that the policy no longer allows.
@@ -257,8 +289,8 @@ class MinterService:
             allowed = entry is not None and (
                 "*" in entry.allow_hosts or lease.node in entry.allow_hosts) and (
                 not lease.project_bottle or entry.project_bottles)
-            if lease.ends <= now or not allowed:
-                self._end(lease, "expired" if allowed else "policy")
+            if (lease.ends <= now or not allowed) and self._end(
+                    lease, "expired" if allowed else "policy"):
                 ended += 1
         return ended
 
@@ -323,9 +355,11 @@ def start_sweeper(stop: threading.Event | None = None) -> threading.Event:
 
 
 def _obtained(lease: Lease, live: Any) -> dict[str, Any]:
+    # Renewed before whichever ends first: the lease, or what was made (STS keys).
+    ends = min(lease.ends, live.expires_at) if live.expires_at else lease.ends
     return {"type": link.OBTAINED, "lease": lease.lease_id, "kind": live.kind,
             "values": dict(live.values), "principal": live.principal,
-            "readable": live.readable, "expires_at": lease.ends.isoformat()}
+            "readable": live.readable, "expires_at": ends.isoformat()}
 
 
 __all__ = ["Lease", "MinterLeaseStore", "MinterService", "SWEEP_SECONDS", "local_service",

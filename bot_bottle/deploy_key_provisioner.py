@@ -30,12 +30,19 @@ class DeployKeyProvisioner(ABC):
     """One deploy key's lifecycle on a forge."""
 
     @abstractmethod
+    def register(self, owner_repo: str, title: str, public_key: str, *,
+                 read_only: bool = False) -> str:
+        """Register `public_key` (an OpenSSH public key line) as a deploy key on
+        `owner_repo` (`<owner>/<repo>`) under `title`, unable to push when
+        `read_only`. Returns its `key_id`, only passed back to `delete`.
+        DeployKeyCollisionError when the title or key is taken."""
+
     def create(self, owner_repo: str, title: str, *,
                read_only: bool = False) -> tuple[str, bytes]:
-        """Generate a keypair and register the public half as a deploy key on
-        `owner_repo` (`<owner>/<repo>`) under `title`, unable to push when
-        `read_only`. Returns `(key_id, private_key_bytes)`; `key_id` is only
-        passed back to `delete`."""
+        """Generate a keypair here and register its public half. Returns
+        `(key_id, private_key_bytes)`."""
+        private_key, public_key = generate_keypair()
+        return self.register(owner_repo, title, public_key, read_only=read_only), private_key
 
     @abstractmethod
     def delete(self, owner_repo: str, key_id: str) -> None:

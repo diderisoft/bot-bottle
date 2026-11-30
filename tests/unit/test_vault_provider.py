@@ -22,9 +22,10 @@ class TestVaultProvider(TmpCase):
         assert p is not None
         assert p.source == "minter"
 
-    def test_kinds_is_token(self) -> None:
-        from bot_bottle.credentials import _MinterProvider, KIND_TOKEN
-        assert _MinterProvider.kinds == (KIND_TOKEN,)
+    def test_kinds_are_what_the_minter_hands_out_or_makes(self) -> None:
+        from bot_bottle.credentials import (  # pyright: ignore[reportPrivateUsage]
+            KIND_AWS, KIND_SSH_KEY, KIND_TOKEN, _MinterProvider)
+        assert _MinterProvider.kinds == (KIND_TOKEN, KIND_AWS, KIND_SSH_KEY)
 
     def test_describe_returns_grant(self) -> None:
         from bot_bottle.credentials import _MinterProvider
