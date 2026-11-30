@@ -221,9 +221,14 @@ class DbStore:
         return version == len(self._migrations.migrations)
 
     def migrate(self) -> None:
-        """Apply pending migrations."""
-        with self._connection() as conn:
-            self._migrations.apply(conn)
+        """Apply pending migrations, holding the write lock from reading the
+        version to the last one: two connections opening a new DB at once
+        (a request and the host controller's own thread) would otherwise both
+        see version 0 and both create its tables. Nothing pending, no lock."""
+        if self.is_migrated():
+            return
+        with self._write_connection() as conn:
+            self._migrations.apply(conn)  # reads the version again, under the lock
 
 
 __all__ = ["BUSY_TIMEOUT_MS", "MACHINE_SPECIFIC", "MIXED", "PORTABLE", "DbStore", "DbVersionError",

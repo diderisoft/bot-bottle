@@ -76,14 +76,23 @@ class TestAgentManifestRemote(unittest.TestCase):
 class _TmuxTest(unittest.TestCase):
     def setUp(self) -> None:
         # Short root: Unix socket paths are limited to ~104 bytes on macOS.
-        root = Path(self.enterContext(tempfile.TemporaryDirectory(dir="/tmp", prefix="bbt.")))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(
+            dir="/tmp", prefix="bbt.", ignore_cleanup_errors=True)))
         self.addCleanup(use_bottle_root(root))
-        self.addCleanup(lambda: subprocess.run(sessions.tmux("kill-server"), capture_output=True,
-                                               check=False))
+        self.addCleanup(self._stop_tmux)
         self.finished: list[tuple[str, sessions.ExitStatus]] = []
         self.manager = self._manager()
         self.local = localsock.serve(sessions.control_socket_path(), self.manager)
         self.addCleanup(self.local.close)
+
+    @staticmethod
+    def _stop_tmux() -> None:
+        """Kill this root's tmux server and wait until it's gone: one left
+        running (a pane's hook still reporting) would touch the next test's
+        host DB, or this one's as it's removed."""
+        subprocess.run(sessions.tmux("kill-server"), capture_output=True, check=False)
+        _until(lambda: subprocess.run(sessions.tmux("list-sessions"), capture_output=True,
+                                      check=False).returncode != 0)
 
     def _manager(self) -> sessions.SessionManager:
         return sessions.SessionManager(
