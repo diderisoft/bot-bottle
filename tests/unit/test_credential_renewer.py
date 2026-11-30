@@ -228,6 +228,28 @@ class TestCredentialRenewerRenewAll(unittest.TestCase):
         # good credential was pushed
         self.assertEqual([("reg1", {"SLOT1": "tok2"}, "evsec")], pushed)
 
+    def test_a_failing_renewal_backs_off_and_says_so_until_one_succeeds(self) -> None:
+        clock = [NOW]
+        renewer, pushed = _make_renewer(clock=lambda: clock[0])
+        prov = _FakeProvider(tokens=["fresh"], fail_renew=True)
+        renewer.add("b1", "reg1", "evsec",
+                    [("tk", self._near_expiry_minted(), prov, {}, None,  # type: ignore[arg-type]
+                      {"token": ("SLOT0",)})])
+        tries: list[int] = []
+        for minute in range(8):
+            clock[0] = NOW + timedelta(minutes=minute)
+            renewer.renew_all()
+            tries.append(prov.renew_calls)
+        # Tried at once, then after 1, 2 and 4 minutes.
+        self.assertEqual([1, 2, 2, 3, 3, 3, 3, 4], tries)
+        self.assertEqual("simulated renew failure",
+                         renewer.status_for("b1")[0]["renewal_failing"])
+        prov._fail_renew = False  # pylint: disable=protected-access
+        clock[0] = NOW + timedelta(minutes=13)
+        renewer.renew_all()
+        self.assertEqual([("reg1", {"SLOT0": "fresh"}, "evsec")], pushed)
+        self.assertIsNone(renewer.status_for("b1")[0]["renewal_failing"])
+
     def test_no_push_when_value_unchanged(self) -> None:
         renewer, pushed = _make_renewer()
         prov = _FakeProvider(tokens=["same"])

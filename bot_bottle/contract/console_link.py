@@ -37,6 +37,8 @@ CONSOLE_MESSAGES: frozenset[str] = frozenset({
     # agents
     "launch", "resume", "stop", "rename", "snapshot", "refresh_credentials",
     "credential_status", "metrics_watch",
+    # which node is the account's minter (ADR 0025)
+    "minter",
     # terminals
     "input", "resize", "history",
     # supervise cards: allow/deny, and the answers in CARD_ANSWERS

@@ -693,9 +693,8 @@ class _MinterProvider(CredentialProvider):
 
     Each issue is a lease (`minter_service`): the credential expires when the
     lease does, renewing extends both, and retiring ends the lease. On the
-    admin host the minter is asked in-process. An agent host's request goes
-    to the admin host over iroh (ADR 0025); until that link is here, it says
-    this host isn't the admin host.
+    admin host the minter is asked in-process. An agent host asks the admin
+    host's over iroh (`control/hostctl/minter_link`, ADR 0025).
 
     `project_definable`: the policy's `project_bottles` decides whether a
     project bottle may have it, not the manifest.
@@ -710,11 +709,10 @@ class _MinterProvider(CredentialProvider):
         # pylint: disable=import-outside-toplevel
         from .admin_host import is_admin_host
         from .minter_service import local_service, this_host
-        if not is_admin_host():
-            raise ValueError(
-                f"credential {label!r}: source minter needs the account's minter, on "
-                f"its admin host; this host isn't it")
-        return local_service().handle(this_host(), msg)
+        if is_admin_host():
+            return local_service().handle(this_host(), msg)
+        from .control.hostctl.minter_link import request  # the admin host's, over iroh
+        return request(msg)
 
     @staticmethod
     def _live(label: str, reply: dict[str, object]) -> LiveCredential:

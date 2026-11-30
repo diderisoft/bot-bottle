@@ -118,8 +118,10 @@ issues, by its label in the minter's policy. The policy says what it is.
 |---|---|---|
 | `credential` | if its policy entry has `project_bottles: true` | its lease's, renewed |
 
-It works only on the [admin host](#admin-host) for now. Agent hosts will ask
-the admin host's minter over iroh (PRD 0135, design repo).
+The admin host asks its own minter. Every other host asks the admin host's
+over iroh. It knows which node that is from the console, pinned on first use
+([the minter link](host-controller.md#the-minter-link)). A minter that can't
+be reached fails a launch, saying why.
 
 ### Leases
 
@@ -341,6 +343,8 @@ credentials, never their values.
 | `principal` | `aws_role:arn:aws:iam::123456789012:role/dev` |
 | `expires_at` | an ISO 8601 time, or none |
 | `agent_can_read` | `false` |
+| `source` | `host` or `minter` |
+| `renewal_failing` | why its last renewal failed, or none |
 
 The principal names who the credential acts as, such as `host_login:codex`,
 `aws_profile:dev`, `file:<path>`, `gitea_deploy_key:<repo>` or `minter:<label>`.

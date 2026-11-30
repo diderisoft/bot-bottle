@@ -32,6 +32,7 @@ _HANDLERS: dict[str, str] = {
     "jobs": "lifecycle:cmd_jobs",  # unlisted; `status --jobs`
     "pair": "pair:cmd_pair",
     "project": "project:cmd_project",
+    "minter": "minter:cmd_minter",
     "rename": "rename:cmd_rename",
     "resolve-canary": "resolve_canary:cmd_resolve_canary",
     "resume": "resume:cmd_resume",

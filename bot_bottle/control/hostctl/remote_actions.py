@@ -14,6 +14,7 @@ from . import uploads
 from .remote_create_repo import create_repo_answer
 from .forge_link import REQUESTS as FORGE_REQUESTS, github_status
 from .suggest_link import REQUESTS as SUGGEST_REQUESTS
+from .minter_link import told as minter_told
 
 
 async def refresh_credentials(msg: Mapping[str, Any], running: Mapping[str, str],
@@ -830,7 +831,7 @@ ANSWERS = {"forge_connect_answer": forge_connect_answer, "add_repo_answer": add_
            "create_repo_answer": create_repo_answer}
 # Requests about this host rather than one agent.
 HOST_REQUESTS = {"forge_connect": forge_connect, "github_authorize_start": github_authorize_start,
-                 **FORGE_REQUESTS, **SUGGEST_REQUESTS}
+                 **FORGE_REQUESTS, **SUGGEST_REQUESTS, "minter": minter_told}
 # Host requests that ask a forge, page after page: run beside the link, so a
 # slow forge doesn't hold up the agents' traffic.
 BESIDE = frozenset(FORGE_REQUESTS)
