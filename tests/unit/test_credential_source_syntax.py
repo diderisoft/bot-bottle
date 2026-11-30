@@ -38,7 +38,7 @@ class CurrentForms(unittest.TestCase):
             ({"source": "host", "type": "file", "kind": "ssh-key", "private_key_path": "~/.ssh/k"},
              ("file", ORIGIN_HOST, "ssh-key", {"private_key_path": "~/.ssh/k"})),
             ({"source": "minter", "credential": "fly"},
-             ("minter", ORIGIN_MINTER, "token", {"credential": "fly"})),
+             ("minter", ORIGIN_MINTER, "token", {"credential": "fly", "project_bottle": False})),
         ]
         for entry, (source, origin, kind, settings) in cases:
             with self.subTest(entry=entry):
@@ -69,10 +69,12 @@ class CurrentForms(unittest.TestCase):
 
     def test_a_project_bottle_keeps_to_its_own(self) -> None:
         _one({"source": "host", "type": "secret", "secret": "X"}, project=True)
+        # The minter's policy decides for a minter credential, so the request says.
+        self.assertIs(True, _one({"source": "minter", "credential": "fly"},
+                                 project=True).settings["project_bottle"])
         for entry in ({"source": "host", "type": "login", "tool": "claude"},
                       {"source": "host", "type": "login", "tool": "aws"},
-                      {"source": "host", "type": "file", "path": "~/t"},
-                      {"source": "minter", "credential": "fly"}):
+                      {"source": "host", "type": "file", "path": "~/t"}):
             with self.subTest(entry=entry), self.assertRaisesRegex(
                     ManifestError, "may not be used in a project bottle"):
                 _one(entry, project=True)

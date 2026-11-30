@@ -19,6 +19,7 @@ from ...contract.hostctl import GUEST_PORT, HOST_CONTROL, PORT_ENV, ROLE_ORCHEST
 from ... import host_access
 from ...control.lifecycle import Orchestrator
 from ...lib.log import debug, error, info, stamp_stderr, warn
+from ...minter_service import start_sweeper as start_minter_sweeper
 from ...paths import bot_bottle_root
 from ...trust_domain import HostControlProvisioning, HostLink, signing_key
 from .build import current_build_id
@@ -185,6 +186,8 @@ def main() -> int:
     bottles.credentials.start()
     # Keeps `credentials:` block minted values current (renewal + retirement).
     bottles.cred_renewer.start()
+    # On the admin host, retires the minter's leases that ran out (ADR 0025).
+    start_minter_sweeper()
     # And the GitHub token git-gate pushes their HTTPS repos with (ADR 0014).
     GitTokenRenewer(bottles).start()
     # Measures bot-bottle's storage for the budget, off any launch's path.

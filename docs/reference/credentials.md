@@ -116,10 +116,29 @@ issues, by its label in the minter's policy. The policy says what it is.
 
 | Setting | Project bottles | Lifetime |
 |---|---|---|
-| `credential` | host only, for now | read again every few minutes |
+| `credential` | if its policy entry has `project_bottles: true` | its lease's, renewed |
 
 It works only on the [admin host](#admin-host) for now. Agent hosts will ask
 the admin host's minter over iroh (PRD 0135, design repo).
+
+### Leases
+
+Each issue is a lease: which host (by node id) and bottle has which
+credential, until when. It's kept in the admin host's database
+(`minter_leases`), never with a value.
+
+- A lease lasts 30 minutes from its issue or last renewal.
+- Every request is checked against the policy as it stands: `allow_hosts`,
+  and `project_bottles` for a project bottle. A policy edit stops renewal.
+- Every minute the admin host retires leases that ran out, and ones the
+  policy no longer allows. Retiring revokes what the lease made, where that
+  can be revoked.
+- A bottle's teardown retires its leases at once.
+
+Per host, the minter answers at most 60 requests a minute (a burst of 20) and
+10 failed ones, and keeps at most 500 live leases. Past a limit it answers
+`rate_limited`, with how long to wait. The protocol is
+`contract/minter_link.py`.
 
 ## Made on the host, for now
 
@@ -235,9 +254,9 @@ lifetime.
 | `RENEW_BEFORE_FRACTION` | 0.20 |
 
 A credential without an expiry is never renewed. So a running bottle keeps
-secrets, files and deploy keys from launch. A minter credential
-stands for 15 minutes (`VAULT_RECHECK`), so the renewer reads the vault again
-about every 5. A rotated value reaches running bottles that way.
+secrets, files and deploy keys from launch. A minter credential lasts as long
+as its [lease](#leases), 30 minutes, so the renewer asks again about every 20.
+A rotated value reaches running bottles that way.
 
 - A renewed credential's fields reach the orchestrator in one update,
   `POST /bottles/<id>/secrets`. The gateway never sees half an old credential
@@ -409,6 +428,7 @@ edits it yet.
 | `allow_hosts` | the hosts it may go to, by iroh node id (the console's host page shows it). `"*"` is any. A single string is one. |
 | `settings` | kept and reported |
 | `agent_can_read` | whether a bottle may set `agent_can_read` on it. A launch asking to read one the policy doesn't allow fails. |
+| `project_bottles` | `true` lets a project bottle (a repo's own) have it. Default `false`. |
 | `why` | a note for people |
 
 A minter credential is obtained on this host by reading the policy, checking
