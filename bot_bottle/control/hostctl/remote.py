@@ -754,7 +754,7 @@ async def run(config: RemoteConfig, bottles: Bottles, stop: threading.Event) -> 
     controller shuts down without waiting on the console."""
     iroh = import_iroh()
     endpoint = await link_relay.bind(iroh, config.url, secret_key())  # the console's relay
-    minter = minter_link.attach(endpoint, iroh, admin=minter_link.is_admin())  # ADR 0025
+    minter = minter_link.attach(endpoint, iroh)  # ADR 0025
     attempt = 0
     state = LinkState()  # the link's agents, across reconnects
     # One waiter for the whole loop: a thread blocked on `stop` per attempt
@@ -798,7 +798,7 @@ class Supervisor:
     def __init__(self, bottles: Bottles) -> None:
         self._bottles = bottles
         self._closed = threading.Event()
-        self._link: tuple[threading.Thread, threading.Event, object] | None = None
+        self._link: tuple[threading.Thread, threading.Event, RemoteConfig] | None = None
 
     def start(self) -> None:
         threading.Thread(target=self._loop, daemon=True, name="hostctl-remote").start()
@@ -809,15 +809,15 @@ class Supervisor:
 
     def _loop(self) -> None:
         while not self._closed.is_set():
-            config = (load_config(), minter_link.is_admin())  # the admin host serves its minter
+            config = load_config()
             current = self._link[2] if self._link else None
             if config != current:
                 self._stop_link()
-                if config[0].enabled and config[0].console_ticket and config[0].console_node_id:
-                    self._start_link(config[0], config)
+                if config.enabled and config.console_ticket and config.console_node_id:
+                    self._start_link(config)
             self._closed.wait(POLL_SECONDS)
 
-    def _start_link(self, config: RemoteConfig, key: object) -> None:
+    def _start_link(self, config: RemoteConfig) -> None:
         stop = threading.Event()
 
         def target() -> None:
@@ -828,7 +828,7 @@ class Supervisor:
                 log.warn(f"remote: {e}")
 
         thread = threading.Thread(target=target, daemon=True, name="hostctl-remote-link")
-        self._link = (thread, stop, key)
+        self._link = (thread, stop, config)
         thread.start()
 
     def _stop_link(self) -> None:

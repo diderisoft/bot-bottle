@@ -20,7 +20,9 @@ its minter policy:
       edit by hand) and after a console's change.
 
 It also takes the console's changes to the minter, each signed with a passkey
-(`minter_edit.py`): `minter_change_challenge` and `minter_change`.
+(`minter_edit.py`): `minter_change_challenge` and `minter_change`; and its part
+in moving the minter to another host, one passkey for every host involved
+(`minter_move.py`): `minter_move_challenge` and `minter_move`.
 
 Both messages are fire-and-forget (no request_id); the console ignores unknown
 message types if it predates PRD 0135.
@@ -44,7 +46,8 @@ POLICY_CHECK_SECONDS = 5.0
 class AdminLink:
     """Handles outbound admin-host messages on one console link."""
 
-    REQUESTS: frozenset[str] = frozenset({"minter_change_challenge", "minter_change"})
+    REQUESTS: frozenset[str] = frozenset({"minter_change_challenge", "minter_change",
+                                          "minter_move_challenge", "minter_move"})
 
     def __init__(
         self,
@@ -56,9 +59,56 @@ class AdminLink:
         self._root = root
         self._watcher: asyncio.Task[None] | None = None
         from .minter_edit import MinterEdits  # pylint: disable=import-outside-toplevel
+        from .minter_move import MinterMove  # pylint: disable=import-outside-toplevel
         self.edits = MinterEdits(root=root)
+        self.moves = MinterMove(root=root)
 
     async def handle(self, msg: dict[str, Any]) -> None:
+        """A console's change to the minter, or this host's part in moving it."""
+        if str(msg.get("type")).startswith("minter_move"):
+            await self._move(msg)
+            return
+        await self._change(msg)
+
+    async def _move(self, msg: dict[str, Any]) -> None:
+        from .minter_move import MoveError  # pylint: disable=import-outside-toplevel
+        kind = msg.get("type")
+        reply: dict[str, Any] = {"type": kind, "request_id": msg.get("request_id")}
+        session = str(msg.get("session") or "")
+        try:
+            if kind == "minter_move_challenge":
+                params = {k: msg.get(k) for k in ("role", "new_node", "old_node", "old_name")}
+                reply.update(await asyncio.to_thread(self.moves.challenge, session, params))
+            else:
+                reply["type"] = "minter_moved"
+                assertion, challenges = msg.get("assertion"), msg.get("challenges")
+                if not isinstance(assertion, dict) or not isinstance(challenges, list):
+                    raise MoveError("no passkey assertion over the challenges")
+                reply.update(await asyncio.to_thread(
+                    self.moves.move, session, assertion, [str(c) for c in challenges][:64]))
+        except MoveError as e:
+            reply["error"] = str(e)
+        except Exception as e:  # pylint: disable=broad-exception-caught  # reported, not raised
+            log.warning("minter move failed: %s: %s", type(e).__name__, e)
+            reply["error"] = "this host couldn't do its part; see the host controller's log"
+        await self._send(reply)
+        if reply.get("waiting"):  # the old host's handover makes this the admin host
+            asyncio.ensure_future(self._await_admin())
+        elif reply.get("type") == "minter_moved" and "error" not in reply:
+            await self.connected()  # it's the admin host now, or isn't any more
+
+    async def _await_admin(self) -> None:
+        """Announce this host as the admin host once a handover makes it one."""
+        # pylint: disable=import-outside-toplevel
+        from ...admin_host import is_admin_host
+        from .minter_move import HANDOVER_SECONDS
+        for _ in range(int(HANDOVER_SECONDS / POLICY_CHECK_SECONDS) + 1):
+            await asyncio.sleep(POLICY_CHECK_SECONDS)
+            if is_admin_host(self._root):
+                await self.connected()
+                return
+
+    async def _change(self, msg: dict[str, Any]) -> None:
         """A console's change to the minter: its challenge, or the change."""
         from .minter_edit import EditError  # pylint: disable=import-outside-toplevel
         kind = msg.get("type")
@@ -113,9 +163,15 @@ class AdminLink:
             return 0.0
 
     async def _watch(self, seen: float) -> None:
-        """Report the policy again whenever `minter.yml` changes from `seen`."""
+        """Report the policy again whenever `minter.yml` changes from `seen`,
+        and announce again when this host stops being the admin host."""
+        from ...admin_host import is_admin_host  # pylint: disable=import-outside-toplevel
         while True:
             await asyncio.sleep(POLICY_CHECK_SECONDS)
+            if not is_admin_host(self._root):
+                self._watcher = None
+                await self.connected()  # says so; no watcher on a host that isn't
+                return
             now = self._policy_mtime()
             if now != seen:
                 seen = now
