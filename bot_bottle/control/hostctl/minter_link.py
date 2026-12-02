@@ -2,9 +2,11 @@
 admin host, over iroh (`contract/minter_link.py`).
 
 - **The admin host serves it.** The endpoint the console link binds also
-  accepts `minter_link.ALPN`. Each request is one JSON line on its own bi
-  stream, answered by `minter_service` with the asking host's node id, which
-  iroh authenticates.
+  accepts `minter_link.ALPN`, on every host. Each request is one JSON line on
+  its own bi stream, answered by `minter_service` with the asking host's node
+  id, which iroh authenticates, on the admin host only. A `handover` (the old
+  admin host's minter, when it moves) is taken by a host waiting for it from
+  that node (`minter_move`).
 - **An agent host asks it** (`request`): the provider, on a worker thread,
   hands the call to the link's event loop, which dials the minter's node on
   the same endpoint. The console never carries a request.
@@ -30,8 +32,11 @@ from ...lib import log
 PIN_FILE = "minter_node"
 # How long a request may take, connecting included.
 REQUEST_SECONDS = 20.0
+# A handover carries a whole minter: the vault, policy, leases and forges.
+HANDOVER_MAX = 16 * 1024 * 1024
+HANDOVER_SECONDS = 120.0
 # An iroh node id, as the console and `trust` give it.
-_NODE_RE = re.compile(r"^[0-9a-z]{52,64}$")
+NODE_RE = re.compile(r"^[0-9a-z]{52,64}$")
 
 
 class MinterUnreachable(ValueError):
@@ -57,7 +62,7 @@ def pinned() -> str:
 
 def pin(node_id: str) -> None:
     """Trust `node_id` as the account's minter (0600)."""
-    if not _NODE_RE.match(node_id):
+    if not NODE_RE.match(node_id):
         raise ValueError(f"{node_id!r} isn't an iroh node id")
     path = _pin_path()
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
@@ -71,7 +76,7 @@ async def told(msg: Mapping[str, Any]) -> dict[str, Any]:
     node = str(msg.get("node_id", "")).strip()
     reply: dict[str, Any] = {"type": "minter_noted", "request_id": msg.get("request_id"),
                              "node_id": node}
-    if not _NODE_RE.match(node):
+    if not NODE_RE.match(node):
         return {**reply, "pinned": False, "error": "not an iroh node id"}
     now = pinned()
     if not now:
@@ -126,11 +131,13 @@ async def _accept(incoming: Any, handle: Handler) -> None:
 
 async def _answer(bi: Any, node: str, handle: Handler) -> None:
     try:
-        raw = await bi.recv().read_to_end(link.MAX_LINE)
+        raw = await bi.recv().read_to_end(HANDOVER_MAX)
         try:
             msg = json.loads(raw)
         except ValueError:
             msg = None
+        if isinstance(msg, dict) and msg.get("type") != "handover" and len(raw) > link.MAX_LINE:
+            msg = None  # only a handover may be large
         reply = (await asyncio.to_thread(handle, node, msg) if isinstance(msg, dict)
                  else {"type": link.MINTER_ERROR, "code": link.BAD_REQUEST,
                        "error": "not a JSON request"})
@@ -155,7 +162,7 @@ class _Link:
             conn = self._conns.get(node)
             try:
                 if conn is None:
-                    relay = self.endpoint.addr().relay_url()
+                    relay = self.endpoint.addr().relay_url()  # the console's
                     addr = self.iroh.EndpointAddr(self.iroh.EndpointId.from_string(node),
                                                   relay, [])
                     conn = await self.endpoint.connect(addr, link.ALPN)
@@ -163,7 +170,7 @@ class _Link:
                 bi = await conn.open_bi()
                 await bi.send().write_all(json.dumps(msg).encode() + b"\n")
                 await bi.send().finish()
-                reply = json.loads(await bi.recv().read_to_end(link.MAX_LINE))
+                reply = json.loads(await bi.recv().read_to_end(HANDOVER_MAX))
                 return reply if isinstance(reply, dict) else {}
             except Exception:  # pylint: disable=broad-exception-caught  # dial again, once
                 self._conns.pop(node, None)
@@ -183,17 +190,28 @@ class _Link:
 _attached: _Link | None = None
 
 
-def attach(endpoint: Any, iroh: Any, *, admin: bool) -> _Link:
+def _dispatch(node: str, msg: dict[str, Any]) -> dict[str, Any]:
+    """A minter request on this host: a handover, if one is awaited from
+    `node`; else the minter's answer, on the admin host only."""
+    # pylint: disable=import-outside-toplevel
+    from ...minter_service import local_service
+    from .minter_move import accept_handover
+    if msg.get("type") == "handover":
+        return accept_handover(node, msg)
+    if not is_admin():
+        return {"type": link.MINTER_ERROR, "code": link.DENIED, "request_id": msg.get("request_id"),
+                "error": "this host isn't the account's minter"}
+    return local_service().handle(node, msg)
+
+
+def attach(endpoint: Any, iroh: Any) -> _Link:
     """Lend the console link's `endpoint` to the minter link, from its event
-    loop. On the admin host (`admin`), it also serves the minter."""
+    loop, and serve minter requests on it: the minter's on the admin host, a
+    handover on a host becoming it."""
     global _attached  # pylint: disable=global-statement  # one link per host controller
     attached = _Link(asyncio.get_running_loop(), endpoint, iroh)
-    if admin:
-        # pylint: disable-next=import-outside-toplevel
-        from ...minter_service import local_service
-        endpoint.set_alpns([link.ALPN])
-        attached.server = asyncio.ensure_future(
-            serve(endpoint, lambda node, msg: local_service().handle(node, msg)))
+    endpoint.set_alpns([link.ALPN])
+    attached.server = asyncio.ensure_future(serve(endpoint, _dispatch))
     _attached = attached
     return attached
 
@@ -213,6 +231,12 @@ def request(msg: dict[str, Any], timeout: float = REQUEST_SECONDS) -> dict[str, 
         raise MinterUnreachable(
             "this host doesn't know its account's minter yet: the console names it "
             "once the account has an admin host (`bot-bottle vault init` on one)")
+    return send_to(node, msg, timeout)
+
+
+def send_to(node: str, msg: dict[str, Any], timeout: float = HANDOVER_SECONDS) -> dict[str, Any]:
+    """Send `msg` to host `node` over the minter link, from any thread: the
+    pinned minter (`request`), or the new admin host in a handover."""
     attached = _attached
     if attached is None:
         raise MinterUnreachable("this host isn't connected to its console, so it can't "
@@ -232,5 +256,5 @@ def request(msg: dict[str, Any], timeout: float = REQUEST_SECONDS) -> dict[str, 
                                 f"its admin host: {e or type(e).__name__}") from e
 
 
-__all__ = ["MinterUnreachable", "PIN_FILE", "attach", "detach", "is_admin", "pin", "pinned",
-           "request", "serve", "told"]
+__all__ = ["HANDOVER_MAX", "MinterUnreachable", "NODE_RE", "PIN_FILE", "attach", "detach",
+           "is_admin", "pin", "pinned", "request", "send_to", "serve", "told"]

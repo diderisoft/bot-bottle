@@ -65,6 +65,8 @@ CONSOLE_MESSAGES: frozenset[str] = frozenset({
     "upgrade_challenge", "upgrade", "upgrade_status",
     # the minter's policy and vault, on the admin host, a passkey per change
     "minter_change_challenge", "minter_change",
+    # moving the minter to another host: one passkey for every host involved
+    "minter_move_challenge", "minter_move",
     # the account's bottle architect host and connection
     "architect",
 })

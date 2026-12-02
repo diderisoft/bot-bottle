@@ -470,6 +470,9 @@ the admin host with `bot-bottle minter`, or by hand:
 
 The console's Minter page makes the same changes, and stores vault values,
 a passkey per change ([host-controller.md](host-controller.md#changing-the-minter-from-the-console)).
+It also makes a host the account's admin host, its one minter, moving
+everything from the old one, with one passkey prompt
+([host-controller.md](host-controller.md#making-a-host-the-minter)).
 
 On one machine, the admin host is also where the bottles run: `bot-bottle vault
 init`, `bot-bottle vault add <label>`, `bot-bottle minter add <label> --source

@@ -1083,7 +1083,7 @@ The console ignores a push type it doesn't know.
 | `attention`, `activity`, `approval` -> `approval_answered`, `forge_connect_answer`, `add_repo_answer`, `create_repo_answer`, `launch_bottle_answer` | [Answering a card](#answering-a-card) |
 | `canary_fired`, `resolve_canary` | [Canaries](#canaries) |
 | `refresh_credentials` -> `credentials_refreshed`, `credential_status` -> `credentials_status` | [A running agent's credentials](#a-running-agents-credentials) |
-| `admin_host_announce`, `minter_policy_report`, `minter` -> `minter_noted`, `minter_change_challenge`, `minter_change` -> `minter_changed` | [The admin host](#the-admin-host) |
+| `admin_host_announce`, `minter_policy_report`, `minter` -> `minter_noted`, `minter_change_challenge`, `minter_change` -> `minter_changed`, `minter_move_challenge`, `minter_move` -> `minter_moved` | [The admin host](#the-admin-host) |
 
 ### Answering a card
 
@@ -1183,6 +1183,47 @@ A vault value never reaches the console: the browser seals it to the admin
 host's public key, for its label (`vault_seal.py`: X25519, HKDF-SHA256,
 AES-256-GCM, all in WebCrypto), and only the admin host opens it. The policy
 report lists the vault's labels and dates, never a value.
+
+#### Making a host the minter
+
+The console makes a host the account's admin host, its one minter, with one
+passkey prompt for every host involved (`minter_move.py`,
+`minter_handover.py`). It only relays, so it can't make a host the minter, or
+move a host to one, by itself.
+
+1. `minter_move_challenge` (`session`, `role`, `new_node`) goes to each host.
+   Each checks its part before issuing a challenge:
+   - **new** (with `old_node` and `old_name` when there's an admin host) isn't
+     the admin host now, and has the vault's `cryptography`;
+   - **old** is the admin host, and `new_node` is a host its policy names. So
+     the minter's secrets go only to a host you named.
+   - **agent** is any other online host.
+2. The browser signs every challenge at once: SHA-256 of
+   `"bot-bottle minter move v1
+"` and the challenges, sorted, one per line.
+3. `minter_move` (`session`, `assertion`, `challenges`) goes to the new host
+   first, then the old one, then the rest. Each checks that its own challenge
+   is among those signed, for its session, within two minutes, with a passkey
+   it trusts and user verification. Then:
+   - **new**, the account's first: becomes the admin host.
+   - **new**, otherwise: waits up to five minutes for the old host's handover.
+   - **old**: sends a `handover` over the minter link to the new host, which
+     takes it only from the host it awaits. The handover holds the vault's
+     values (re-encrypted under the new host's key), the policy (hosts
+     adjusted: the old host becomes one), the live leases and the forge
+     connections (their tokens, a GitHub token's refresh companions, and an
+     `ssh` forge's key files, kept in `~/.bot-bottle/forge-keys/`). Once it's
+     taken, the old host moves its key, vault and policy aside
+     (`*.moved-<time>`), forgets its leases and forge connections, and
+     switches to the new minter.
+   - **agent**: switches to the new minter.
+4. If the handover fails, the old host changes nothing.
+5. Each host announces its new role. A host that was offline, or trusts no
+   passkey, refuses the new minter when the console names it, until it's
+   switched with its own passkey or `bot-bottle minter trust`.
+
+Every host serves the minter link's ALPN. Only the admin host answers minter
+requests. A host waiting for a handover takes one, from that node only.
 
 #### The minter link
 
